@@ -175,6 +175,9 @@ type Traffic struct {
 	// onEgressBlock is called for every refused request so the caller can record
 	// it as a policy decision. Nil is fine (tests, capture-only setups).
 	onEgressBlock atomic.Pointer[func(host, method, url string)]
+	// target holds the programme rules stamped on every request to a target
+	// host: mandatory headers and a requests-per-second ceiling. Nil = none.
+	target atomic.Pointer[targetPolicy]
 }
 
 type egressPolicy struct {
@@ -238,6 +241,10 @@ func Open(dir, addr string) (*Traffic, error) {
 	if err := t.initIndex(); err != nil {
 		db.Close()
 		return nil, err
+	}
+	if err := t.applyTargetPolicyFromEnv(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("target policy: %w", err)
 	}
 
 	p, err := mproxy.NewProxy(&mproxy.Options{
@@ -434,24 +441,32 @@ func (s *sink) Request(f *mproxy.Flow) {
 	if f == nil || f.Request == nil || f.Request.URL == nil {
 		return
 	}
-	pol := s.t.egress.Load()
-	if pol == nil || pol.mode != EgressEnforce {
-		return
-	}
 	host := f.Request.URL.Hostname()
 	if host == "" {
 		host = f.Request.URL.Host
 	}
-	if pol.matcher.Allowed(host) {
+	if pol := s.t.egress.Load(); pol != nil && pol.mode == EgressEnforce && !pol.matcher.Allowed(host) {
+		f.Response = &mproxy.Response{
+			StatusCode: 403,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       []byte(egressBlockBody(host)),
+		}
+		if fn := s.t.onEgressBlock.Load(); fn != nil {
+			(*fn)(host, f.Request.Method, f.Request.URL.String())
+		}
 		return
 	}
-	f.Response = &mproxy.Response{
-		StatusCode: 403,
-		Header:     http.Header{"Content-Type": {"application/json"}},
-		Body:       []byte(egressBlockBody(host)),
+	// Only requests that will actually be sent are stamped and counted, so a
+	// refused request does not consume rate budget.
+	if f.Request.Header == nil {
+		f.Request.Header = http.Header{}
 	}
-	if fn := s.t.onEgressBlock.Load(); fn != nil {
-		(*fn)(host, f.Request.Method, f.Request.URL.String())
+	if !s.t.enforceTargetPolicy(f.Request.Header, host) {
+		f.Response = &mproxy.Response{
+			StatusCode: 503,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       []byte(`{"error":"ARTEX proxy is shutting down"}`),
+		}
 	}
 }
 
@@ -477,6 +492,14 @@ func (t *Traffic) maybePassthrough(f *mproxy.Flow, err error) {
 	}
 	host := f.Request.URL.Hostname()
 	if host == "" {
+		return
+	}
+	// A passthrough tunnel is opaque: the proxy could neither stamp the mandatory
+	// headers nor count the requests. For a host under target policy that would
+	// silently break the programme's rules, so it stays intercepted and the
+	// request keeps failing visibly instead.
+	if t.target.Load().applies(host) {
+		log.Printf("[traffic] MITM error with %s, but the host is under target policy, so it is NOT switched to passthrough: %v", host, err)
 		return
 	}
 	if _, loaded := t.pass.LoadOrStore(host, struct{}{}); !loaded {
