@@ -34,7 +34,7 @@ import (
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
 
 const indexSchema = `
@@ -145,6 +145,11 @@ type Traffic struct {
 	// build without FTS5: recording and metadata search still work, body search
 	// degrades to unsupported rather than erroring.
 	fts bool
+	// ftsBroken is set once a full-text write reports corruption. From then on
+	// this process stops touching ex_fts (writes, deletes, merges, searches) so a
+	// damaged index cannot take recording down with it or spread further; the
+	// flag clears on restart, after the index has been rebuilt.
+	ftsBroken atomic.Bool
 	// reaping tracks background reclamation of legacy trees and index space, so
 	// shutdown and tests can wait for it instead of racing it.
 	reaping sync.WaitGroup
@@ -583,20 +588,73 @@ VALUES(?,?,?,?,?,?,?)`,
 		}
 	}
 
-	if t.fts {
+	if t.ftsOn() {
 		// The index is fed from memory, so a body that spilled to _blobs is still
 		// fully searchable even though only its preview is stored inline.
 		idx := strings.Join([]string{url, reqHead, reqB.index, respHead, respB.index}, "\n")
-		if _, err := tx.Exec(`INSERT INTO ex_fts(rowid,content) VALUES(?,?)`, rowid, idx); err != nil {
-			log.Printf("[traffic] failed to record %s (write full-text index): %v", url, err)
-			return
-		}
+		t.writeFTS(tx, url, rowid, idx)
 	}
 
 	if err := tx.Commit(); err != nil {
 		log.Printf("[traffic] failed to record %s (commit): %v", url, err)
 	}
 }
+
+// ftsOn reports whether ex_fts may be used: present on this build and not
+// marked broken by an earlier write in this process.
+func (t *Traffic) ftsOn() bool {
+	return t.fts && !t.ftsBroken.Load()
+}
+
+// writeFTS indexes one exchange inside the caller's transaction. A failure here
+// must never cost the exchange itself: the insert runs under its own savepoint,
+// so on error only the index row is rolled back and the caller still commits
+// metadata and bodies. Corruption additionally switches full-text indexing off
+// for the rest of the process (see ftsBroken).
+func (t *Traffic) writeFTS(tx *sql.Tx, url string, rowid int64, content string) {
+	if _, err := tx.Exec(`SAVEPOINT fts_row`); err != nil {
+		log.Printf("[traffic] skipped full-text index for %s (savepoint): %v", url, err)
+		return
+	}
+	_, err := tx.Exec(`INSERT INTO ex_fts(rowid,content) VALUES(?,?)`, rowid, content)
+	if err != nil {
+		if _, rbErr := tx.Exec(`ROLLBACK TO fts_row`); rbErr != nil {
+			log.Printf("[traffic] full-text rollback for %s failed: %v", url, rbErr)
+		}
+	}
+	if _, relErr := tx.Exec(`RELEASE fts_row`); relErr != nil {
+		log.Printf("[traffic] full-text savepoint release for %s failed: %v", url, relErr)
+	}
+	if err == nil {
+		return
+	}
+	if isCorruption(err) {
+		if t.ftsBroken.CompareAndSwap(false, true) {
+			log.Printf("[traffic] full-text index is corrupt, disabling body search until restart; exchanges are still recorded. Rebuild data/traffic/_index to restore it: %v", err)
+		}
+		return
+	}
+	log.Printf("[traffic] recorded %s without full-text index entry: %v", url, err)
+}
+
+// isCorruption reports whether err is SQLite's SQLITE_CORRUPT or SQLITE_NOTADB,
+// including their extended codes (e.g. SQLITE_CORRUPT_VTAB from fts5).
+func isCorruption(err error) bool {
+	var se *sqlite.Error
+	if errors.As(err, &se) {
+		switch se.Code() & 0xff {
+		case sqliteCorrupt, sqliteNotADB:
+			return true
+		}
+	}
+	return false
+}
+
+// Primary SQLite result codes checked by isCorruption.
+const (
+	sqliteCorrupt = 11
+	sqliteNotADB  = 26
+)
 
 // storedBody is one body after the inline/spill decision: inline is what goes in
 // the SQLite column (the whole body, or a preview when spilled), hash names the
@@ -886,7 +944,7 @@ func (t *Traffic) Search(host string, page, size int) ([]ExchangeMeta, error) {
 // tokenizer cannot match — leaving callers to fall back to metadata matching.
 func (t *Traffic) ftsFilter(term string) (cond string, arg any, ok bool) {
 	term = strings.TrimSpace(term)
-	if !t.fts || utf8.RuneCountInString(term) < minTrigram {
+	if !t.ftsOn() || utf8.RuneCountInString(term) < minTrigram {
 		return "", nil, false
 	}
 	return `rowid IN (SELECT rowid FROM ex_fts WHERE ex_fts MATCH ?)`, ftsQuote(term), true
@@ -1239,7 +1297,7 @@ func (t *Traffic) compactIndex() error {
 		return err
 	}
 	defer conn.Close()
-	if t.fts {
+	if t.ftsOn() {
 		// A full merge, not the bounded one reclaim uses: with the index emptied
 		// there is nothing left to merge, so this only discards the tombstones.
 		if _, err := conn.ExecContext(ctx, `INSERT INTO ex_fts(ex_fts) VALUES('optimize')`); err != nil {
@@ -1269,7 +1327,7 @@ func (t *Traffic) compactIndex() error {
 // full-text index rows, bodies, blob references, and finally the index rows.
 // Order matters — each sub-select reads exchanges, so that table is emptied last.
 func (t *Traffic) deleteWhere(tx *sql.Tx, where string, args ...any) (int64, error) {
-	if t.fts {
+	if t.ftsOn() {
 		// ex_fts is contentless and addressed by rowid, hence the rowid sub-select.
 		if _, err := tx.Exec(`DELETE FROM ex_fts WHERE rowid IN (SELECT rowid FROM exchanges WHERE `+where+`)`, args...); err != nil {
 			return 0, fmt.Errorf("删除全文索引: %w", err)
@@ -1848,7 +1906,7 @@ func (t *Traffic) reclaim() {
 // budget and is spent down here. Callers must hold wmu.
 func (t *Traffic) reclaimChunk(ctx context.Context, conn *sql.Conn, merges *int) (bool, error) {
 	progressed := false
-	if t.fts && *merges > 0 {
+	if t.ftsOn() && *merges > 0 {
 		// A negative rank is fts5's page budget for one incremental merge.
 		if _, err := conn.ExecContext(ctx, `INSERT INTO ex_fts(ex_fts, rank) VALUES('merge', ?)`, -reclaimMergePages); err != nil {
 			return false, fmt.Errorf("合并全文索引: %w", err)
@@ -2024,6 +2082,9 @@ func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([
 		if !ok {
 			if !t.fts {
 				return nil, fmt.Errorf("当前实例未启用全文索引，无法按正文搜索")
+			}
+			if t.ftsBroken.Load() {
+				return nil, fmt.Errorf("全文索引已损坏并在本次运行中停用，无法按正文搜索；请改用 URL/元数据过滤（重建 _index 并重启后恢复）")
 			}
 			return nil, fmt.Errorf("正文搜索关键词至少需要 %d 个字符（当前 %d 个）", minTrigram, utf8.RuneCountInString(b))
 		}
