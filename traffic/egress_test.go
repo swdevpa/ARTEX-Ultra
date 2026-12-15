@@ -84,3 +84,43 @@ func mustURL(t *testing.T, raw string) *url.URL {
 	}
 	return u
 }
+
+func TestEgressExclusionsWinOverBroaderAllows(t *testing.T) {
+	m := parseEgressAllow([]string{".example.com, !dev.example.com, !.internal.example.com; 10.0.0.0/8, !10.0.0.5, other.org\n!other.org:443"})
+	cases := map[string]bool{
+		"example.com":            true,
+		"www.example.com":        true,
+		"WWW.Example.com.":       true,
+		"www.example.com:8443":   true,
+		"dev.example.com":        false,
+		"DEV.example.com:443":    false,
+		"a.dev.example.com":      true, // exact exclusion does not cover subdomains
+		"internal.example.com":   false,
+		"x.internal.example.com": false,
+		"10.1.2.3":               true,
+		"10.0.0.5":               false,
+		"10.0.0.5:80":            false,
+		"unrelated.net":          false,
+	}
+	// Entries are hosts, not host:port; "!other.org:443" is stored verbatim and
+	// therefore never matches, so other.org stays allowed by its exact entry.
+	cases["other.org"] = true
+	for host, want := range cases {
+		if got := m.Allowed(host); got != want {
+			t.Errorf("Allowed(%q) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+func TestEgressExclusionsApplyUnderAllowAll(t *testing.T) {
+	m := parseEgressAllow([]string{"*, !blocked.example, !*"})
+	if !m.Allowed("anything.example") {
+		t.Fatal("* should still allow unrelated hosts")
+	}
+	if m.Allowed("blocked.example") {
+		t.Fatal("exclusion must win over *")
+	}
+	if m.Allowed("") {
+		t.Fatal("an empty host is never allowed")
+	}
+}
