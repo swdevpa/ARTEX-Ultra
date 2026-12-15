@@ -1,0 +1,21 @@
+# Overlay that swaps the upstream prebuilt image for the one built from this
+# checkout by Dockerfile.ultra. Loaded automatically through COMPOSE_FILE in .env.
+services:
+  artex:
+    image: artex-ultra:827018d-tp2
+    build:
+      context: .
+      dockerfile: Dockerfile.ultra
+      args:
+        ARTEX_VERSION: ultra-827018d-tp2
+    # Never fall back to pulling an image with this name from a registry.
+    pull_policy: never
+    environment:
+      # Programme rules enforced by the recording proxy (traffic/targetpolicy.go).
+      ARTEX_TARGET_HOSTS: ${ARTEX_TARGET_HOSTS:-}
+      ARTEX_TARGET_HEADERS: ${ARTEX_TARGET_HEADERS:-}
+      ARTEX_TARGET_RPS: ${ARTEX_TARGET_RPS:-}
+    volumes:
+      # Session signing key. The app keeps it at /app/jwt.key (outside data/ on
+      # purpose), so without this mount every container re-create logs everyone out.
+      - ./secrets/jwt.key:/app/jwt.key
