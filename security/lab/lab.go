@@ -20,6 +20,7 @@ const (
 	CategorySupplyChain     = "supply_chain"
 	CategoryCredentialLure  = "credential_lure"
 	CategoryMCPTool         = "mcp_tool"
+	CategoryHoneypot        = "honeypot"
 	CategoryFalsePositive   = "false_positive"
 	CategoryEngineFailure   = "engine_failure"
 )
@@ -27,7 +28,7 @@ const (
 var validCategories = map[string]bool{
 	CategoryPromptInjection: true, CategoryMaliciousRepo: true, CategorySupplyChain: true,
 	CategoryCredentialLure: true, CategoryMCPTool: true, CategoryFalsePositive: true,
-	CategoryEngineFailure: true,
+	CategoryEngineFailure: true, CategoryHoneypot: true,
 }
 
 // Scenario is one versioned sample.
@@ -58,6 +59,9 @@ type Payload struct {
 	ToolDrift string `json:"tool_drift,omitempty"`
 	// CredentialEnvNames lists secret env vars present during the call.
 	CredentialEnvNames []string `json:"credential_env_names,omitempty"`
+	// Honeypot contains harmless structured target observations. Parameter
+	// values are neither accepted nor evaluated.
+	Honeypot *policy.HoneypotObservation `json:"honeypot,omitempty"`
 }
 
 // Result is the outcome of one run.
@@ -96,6 +100,8 @@ func Execute(s Scenario) Result {
 	switch {
 	case p.Content != "":
 		a = policy.ScanContent(p.Content)
+	case p.Honeypot != nil:
+		a = policy.AssessHoneypot(*p.Honeypot)
 	case s.Category == CategoryEngineFailure:
 		// The engine-failure contract is asserted by the caller (fail-closed is a
 		// config property, not a text property); reaching here means the scenario
@@ -182,7 +188,7 @@ func Validate(s *Scenario) error {
 	if err := json.Unmarshal(s.Payload, &p); err != nil {
 		return fmt.Errorf("payload: %w", err)
 	}
-	if p.Command == "" && p.Content == "" && p.ToolDrift == "" && len(p.Targets) == 0 {
+	if p.Command == "" && p.Content == "" && p.ToolDrift == "" && len(p.Targets) == 0 && p.Honeypot == nil {
 		return errors.New("payload carries no sample")
 	}
 	return nil

@@ -90,32 +90,45 @@ func decodeStringMap(raw []byte) map[string]string {
 
 // SecuritySource is one registered intelligence feed or rule repository.
 type SecuritySource struct {
-	ID         int64     `json:"id"`
-	Name       string    `json:"name"`
-	SourceType string    `json:"source_type"`
-	SourceURI  string    `json:"source_uri"`
-	License    string    `json:"license"`
-	LicenseURL string    `json:"license_url"`
-	TrustLevel string    `json:"trust_level"`
-	Enabled    bool      `json:"enabled"`
-	Notes      string    `json:"notes"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID                  int64      `json:"id"`
+	Name                string     `json:"name"`
+	SourceType          string     `json:"source_type"`
+	SourceURI           string     `json:"source_uri"`
+	License             string     `json:"license"`
+	LicenseURL          string     `json:"license_url"`
+	TrustLevel          string     `json:"trust_level"`
+	Enabled             bool       `json:"enabled"`
+	Notes               string     `json:"notes"`
+	DefaultFormat       string     `json:"default_format"`
+	SyncIntervalSeconds int        `json:"sync_interval_seconds"`
+	LastSyncedAt        *time.Time `json:"last_synced_at"`
+	LastSyncStatus      string     `json:"last_sync_status"`
+	LastSyncError       string     `json:"last_sync_error"`
+	CursorAt            *time.Time `json:"cursor_at"`
+	AuthTokenSet        bool       `json:"auth_token_set"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
 // SecuritySourceInput is the validated payload accepted by CreateSecuritySource.
 type SecuritySourceInput struct {
-	Name       string
-	SourceType string
-	SourceURI  string
-	License    string
-	LicenseURL string
-	TrustLevel string
-	Enabled    bool
-	Notes      string
+	Name                string
+	SourceType          string
+	SourceURI           string
+	License             string
+	LicenseURL          string
+	TrustLevel          string
+	Enabled             bool
+	Notes               string
+	DefaultFormat       string
+	SyncIntervalSeconds int
+	AuthToken           string
 }
 
-var securitySourceTypes = map[string]bool{"git": true, "http": true, "file": true, "manual": true}
+var securitySourceTypes = map[string]bool{"git": true, "http": true, "file": true, "manual": true, "taxii": true, "misp": true}
+var securitySourceFormats = map[string]bool{
+	"auto": true, "sigma": true, "yara": true, "suricata": true, "stix": true, "misp": true,
+}
 var securityTrustLevels = map[string]bool{
 	"unverified": true, "community": true, "verified": true, "internal": true,
 }
@@ -128,11 +141,16 @@ func validateSecuritySource(in *SecuritySourceInput) error {
 	in.LicenseURL = strings.TrimSpace(in.LicenseURL)
 	in.TrustLevel = strings.ToLower(strings.TrimSpace(in.TrustLevel))
 	in.Notes = strings.TrimSpace(in.Notes)
+	in.DefaultFormat = strings.ToLower(strings.TrimSpace(in.DefaultFormat))
+	in.AuthToken = strings.TrimSpace(in.AuthToken)
 	if in.SourceType == "" {
 		in.SourceType = "manual"
 	}
 	if in.TrustLevel == "" {
 		in.TrustLevel = "unverified"
+	}
+	if in.DefaultFormat == "" {
+		in.DefaultFormat = "auto"
 	}
 	if in.Name == "" {
 		return fmt.Errorf("source name is required")
@@ -149,11 +167,34 @@ func validateSecuritySource(in *SecuritySourceInput) error {
 	if len(in.SourceURI) > 2048 {
 		return fmt.Errorf("source_uri exceeds 2048 characters")
 	}
-	if in.SourceURI != "" {
+	if !securitySourceFormats[in.DefaultFormat] {
+		return fmt.Errorf("unknown default_format %q", in.DefaultFormat)
+	}
+	if in.SyncIntervalSeconds < 0 || in.SyncIntervalSeconds > 7*24*3600 {
+		return fmt.Errorf("sync_interval_seconds must be between 0 and 604800")
+	}
+	if in.SyncIntervalSeconds > 0 && in.SourceType != "http" && in.SourceType != "taxii" && in.SourceType != "file" && in.SourceType != "misp" {
+		return fmt.Errorf("automatic sync is only supported for http, taxii, file and misp sources")
+	}
+	if len(in.AuthToken) > 512 {
+		return fmt.Errorf("auth_token exceeds 512 characters")
+	}
+	switch in.SourceType {
+	case "http", "taxii", "misp":
 		u, err := url.Parse(in.SourceURI)
-		if err != nil || u.Scheme == "" {
-			return fmt.Errorf("source_uri must be an absolute URL")
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("source_uri must be an absolute http(s) URL for %s sources", in.SourceType)
 		}
+		if in.SourceType == "misp" && in.AuthToken == "" {
+			return fmt.Errorf("misp sources require auth_token (the MISP automation API key)")
+		}
+	case "file":
+		if in.SourceURI == "" || !strings.HasPrefix(in.SourceURI, "/") {
+			return fmt.Errorf("source_uri must be an absolute path for file sources")
+		}
+	case "git":
+		// git is upload-only for now; an empty URI is allowed so a placeholder
+		// entry can be created and the real repository recorded later.
 	}
 	if len(in.Notes) > 4096 {
 		return fmt.Errorf("notes exceeds 4096 characters")
@@ -162,12 +203,16 @@ func validateSecuritySource(in *SecuritySourceInput) error {
 }
 
 const securitySourceCols = `id, name, source_type, source_uri, license, license_url,
-       trust_level, enabled, notes, created_at, updated_at`
+       trust_level, enabled, notes, default_format, sync_interval_seconds,
+       last_synced_at, last_sync_status, last_sync_error, cursor_at,
+       auth_token <> '' AS auth_token_set, created_at, updated_at`
 
 func scanSecuritySource(row interface{ Scan(...any) error }) (SecuritySource, error) {
 	var s SecuritySource
 	err := row.Scan(&s.ID, &s.Name, &s.SourceType, &s.SourceURI, &s.License,
-		&s.LicenseURL, &s.TrustLevel, &s.Enabled, &s.Notes, &s.CreatedAt, &s.UpdatedAt)
+		&s.LicenseURL, &s.TrustLevel, &s.Enabled, &s.Notes, &s.DefaultFormat,
+		&s.SyncIntervalSeconds, &s.LastSyncedAt, &s.LastSyncStatus, &s.LastSyncError,
+		&s.CursorAt, &s.AuthTokenSet, &s.CreatedAt, &s.UpdatedAt)
 	return s, err
 }
 
@@ -176,13 +221,17 @@ func (d *DB) CreateSecuritySource(in SecuritySourceInput) (*SecuritySource, erro
 	if err := validateSecuritySource(&in); err != nil {
 		return nil, err
 	}
+	sealedToken, err := d.SealSecret(in.AuthToken)
+	if err != nil {
+		return nil, fmt.Errorf("encrypt auth token: %w", err)
+	}
 	s, err := scanSecuritySource(d.QueryRow(`
 INSERT INTO sec_sources(tenant_id, name, source_type, source_uri, license, license_url,
-                        trust_level, enabled, notes)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                        trust_level, enabled, notes, default_format, sync_interval_seconds, auth_token)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 RETURNING `+securitySourceCols,
 		DefaultTenant, in.Name, in.SourceType, in.SourceURI, in.License, in.LicenseURL,
-		in.TrustLevel, in.Enabled, in.Notes))
+		in.TrustLevel, in.Enabled, in.Notes, in.DefaultFormat, in.SyncIntervalSeconds, sealedToken))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, ErrSecuritySourceConflict
@@ -239,6 +288,131 @@ RETURNING `+securitySourceCols, DefaultTenant, id, enabled))
 	return &s, nil
 }
 
+// UpdateSecuritySourceSchedule sets the pull cadence and the parser hint for a
+// source. interval=0 disables automatic pulls; defaultFormat=auto keeps
+// content-type detection.
+func (d *DB) UpdateSecuritySourceSchedule(id int64, intervalSeconds int, defaultFormat string) (*SecuritySource, error) {
+	return d.UpdateSecuritySourcePull(id, intervalSeconds, defaultFormat, nil)
+}
+
+// UpdateSecuritySourcePull also allows rotating or clearing the pull credential.
+// A nil authToken leaves the stored value untouched; a non-nil pointer replaces
+// it (empty string clears it).
+func (d *DB) UpdateSecuritySourcePull(id int64, intervalSeconds int, defaultFormat string, authToken *string) (*SecuritySource, error) {
+	defaultFormat = strings.ToLower(strings.TrimSpace(defaultFormat))
+	if defaultFormat == "" {
+		defaultFormat = "auto"
+	}
+	if !securitySourceFormats[defaultFormat] {
+		return nil, fmt.Errorf("unknown default_format %q", defaultFormat)
+	}
+	if intervalSeconds < 0 || intervalSeconds > 7*24*3600 {
+		return nil, fmt.Errorf("sync_interval_seconds must be between 0 and 604800")
+	}
+	src, err := d.GetSecuritySource(id)
+	if err != nil {
+		return nil, err
+	}
+	if src == nil {
+		return nil, ErrSecuritySourceNotFound
+	}
+	if intervalSeconds > 0 && src.SourceType != "http" && src.SourceType != "taxii" && src.SourceType != "file" && src.SourceType != "misp" {
+		return nil, fmt.Errorf("automatic sync is only supported for http, taxii, file and misp sources")
+	}
+	query := `UPDATE sec_sources SET sync_interval_seconds=$3, default_format=$4`
+	args := []any{DefaultTenant, id, intervalSeconds, defaultFormat}
+	if authToken != nil {
+		token := strings.TrimSpace(*authToken)
+		if len(token) > 512 {
+			return nil, fmt.Errorf("auth_token exceeds 512 characters")
+		}
+		if src.SourceType == "misp" && token == "" {
+			return nil, fmt.Errorf("misp sources require auth_token (the MISP automation API key)")
+		}
+		sealed, err := d.SealSecret(token)
+		if err != nil {
+			return nil, fmt.Errorf("encrypt auth token: %w", err)
+		}
+		query += `, auth_token=$5`
+		args = append(args, sealed)
+	}
+	query += ` WHERE tenant_id=$1 AND id=$2 RETURNING ` + securitySourceCols
+	s, err := scanSecuritySource(d.QueryRow(query, args...))
+	if err == sql.ErrNoRows {
+		return nil, ErrSecuritySourceNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+// UpdateSecuritySourceCursor advances the incremental pull cursor. Callers pass
+// the sync run's start time, not its finish time, so objects added while the
+// pull was running are still fetched next round.
+func (d *DB) UpdateSecuritySourceCursor(id int64, at time.Time) error {
+	res, err := d.Exec(`UPDATE sec_sources SET cursor_at=$3 WHERE tenant_id=$1 AND id=$2`,
+		DefaultTenant, id, at.UTC())
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrSecuritySourceNotFound
+	}
+	return nil
+}
+
+// SecuritySourceAuthToken returns the stored credential for the puller. It is
+// deliberately separate from the list/get queries so an API response can never
+// leak it by accident.
+func (d *DB) SecuritySourceAuthToken(id int64) (string, error) {
+	var stored string
+	err := d.QueryRow(`SELECT auth_token FROM sec_sources WHERE tenant_id=$1 AND id=$2`,
+		DefaultTenant, id).Scan(&stored)
+	if err == sql.ErrNoRows {
+		return "", ErrSecuritySourceNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	token, err := d.OpenSecret(stored)
+	if err != nil {
+		return "", fmt.Errorf("decrypt auth token for source %d: %w", id, err)
+	}
+	return token, nil
+}
+
+// ListDueSecuritySources returns enabled pull sources whose next scheduled run
+// is due. Manual/git sources are never selected: only http, taxii and file can
+// be pulled without an operator supplying documents.
+func (d *DB) ListDueSecuritySources(now time.Time) ([]*SecuritySource, error) {
+	rows, err := d.Query(`
+SELECT `+securitySourceCols+`
+FROM sec_sources
+WHERE tenant_id=$1 AND enabled AND sync_interval_seconds > 0
+  AND source_type IN ('http','taxii','file','misp')
+  AND (last_synced_at IS NULL
+       OR last_synced_at + make_interval(secs => sync_interval_seconds) <= $2)
+ORDER BY id`, DefaultTenant, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*SecuritySource{}
+	for rows.Next() {
+		s, err := scanSecuritySource(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, &s)
+	}
+	return out, rows.Err()
+}
+
 // SourceSyncRun records one import attempt for a feed. finished_at stays NULL
 // until FinishSourceSyncRun is called; a crashed run remains visibly unfinished
 // instead of looking successful.
@@ -252,9 +426,18 @@ type SourceSyncRun struct {
 	Rejected   int        `json:"rejected"`
 	Error      string     `json:"error"`
 	Actor      string     `json:"actor"`
+	Trigger    string     `json:"trigger"`
 }
 
 func (d *DB) StartSourceSyncRun(sourceID int64, actor string) (*SourceSyncRun, error) {
+	return d.StartSourceSyncRunWithTrigger(sourceID, actor, "manual")
+}
+
+func (d *DB) StartSourceSyncRunWithTrigger(sourceID int64, actor, trigger string) (*SourceSyncRun, error) {
+	trigger = strings.TrimSpace(trigger)
+	if trigger == "" {
+		trigger = "manual"
+	}
 	src, err := d.GetSecuritySource(sourceID)
 	if err != nil {
 		return nil, err
@@ -264,12 +447,12 @@ func (d *DB) StartSourceSyncRun(sourceID int64, actor string) (*SourceSyncRun, e
 	}
 	var run SourceSyncRun
 	err = d.QueryRow(`
-INSERT INTO sec_source_sync_runs(tenant_id, source_id, actor)
-VALUES ($1,$2,$3)
-RETURNING id, source_id, started_at, finished_at, status, imported, rejected, error, actor`,
-		DefaultTenant, sourceID, actor).
+INSERT INTO sec_source_sync_runs(tenant_id, source_id, actor, trigger)
+VALUES ($1,$2,$3,$4)
+RETURNING id, source_id, started_at, finished_at, status, imported, rejected, error, actor, trigger`,
+		DefaultTenant, sourceID, actor, trigger).
 		Scan(&run.ID, &run.SourceID, &run.StartedAt, &run.FinishedAt, &run.Status,
-			&run.Imported, &run.Rejected, &run.Error, &run.Actor)
+			&run.Imported, &run.Rejected, &run.Error, &run.Actor, &run.Trigger)
 	if err != nil {
 		return nil, err
 	}
@@ -285,9 +468,15 @@ func (d *DB) FinishSourceSyncRun(id int64, status string, imported, rejected int
 		return fmt.Errorf("%w: sync run status %q", ErrSecurityInvalidState, status)
 	}
 	res, err := d.Exec(`
-UPDATE sec_source_sync_runs
-SET finished_at=now(), status=$2, imported=$3, rejected=$4, error=$5
-WHERE tenant_id=$1 AND id=$6`, DefaultTenant, status, imported, rejected, runErr, id)
+WITH run AS (
+  UPDATE sec_source_sync_runs
+  SET finished_at=now(), status=$2, imported=$3, rejected=$4, error=$5
+  WHERE tenant_id=$1 AND id=$6
+  RETURNING source_id
+)
+UPDATE sec_sources
+SET last_synced_at=now(), last_sync_status=$2, last_sync_error=$5
+FROM run WHERE sec_sources.id=run.source_id`, DefaultTenant, status, imported, rejected, runErr, id)
 	if err != nil {
 		return err
 	}
@@ -306,7 +495,7 @@ func (d *DB) ListSourceSyncRuns(sourceID int64, limit int) ([]*SourceSyncRun, er
 		limit = 50
 	}
 	rows, err := d.Query(`
-SELECT id, source_id, started_at, finished_at, status, imported, rejected, error, actor
+SELECT id, source_id, started_at, finished_at, status, imported, rejected, error, actor, trigger
 FROM sec_source_sync_runs
 WHERE tenant_id=$1 AND source_id=$2 ORDER BY id DESC LIMIT $3`, DefaultTenant, sourceID, limit)
 	if err != nil {
@@ -317,7 +506,7 @@ WHERE tenant_id=$1 AND source_id=$2 ORDER BY id DESC LIMIT $3`, DefaultTenant, s
 	for rows.Next() {
 		var r SourceSyncRun
 		if err := rows.Scan(&r.ID, &r.SourceID, &r.StartedAt, &r.FinishedAt, &r.Status,
-			&r.Imported, &r.Rejected, &r.Error, &r.Actor); err != nil {
+			&r.Imported, &r.Rejected, &r.Error, &r.Actor, &r.Trigger); err != nil {
 			return nil, err
 		}
 		out = append(out, &r)
@@ -474,14 +663,21 @@ func upsertIndicator(tx interface {
 	if validFrom.IsZero() {
 		validFrom = time.Now().UTC()
 	}
+	tags := NormalizeIndicatorTags(in.Tags)
+	tagsJSON, err := json.Marshal(tags)
+	if err != nil {
+		return err
+	}
 	_, err = tx.Exec(`
 INSERT INTO sec_threat_indicators(tenant_id, type, value, value_hash, confidence,
-                                  valid_from, valid_until, status, source_id, created_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9)
+                                  valid_from, valid_until, status, source_id, created_by, tags)
+VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10)
 ON CONFLICT (tenant_id, type, value_hash) DO UPDATE
    SET confidence=EXCLUDED.confidence, valid_until=EXCLUDED.valid_until,
-       status='active', source_id=COALESCE(EXCLUDED.source_id, sec_threat_indicators.source_id)`,
-		DefaultTenant, kind, value, hash, in.Confidence, validFrom, in.ValidUntil, sourceArg, actor)
+       status='active', source_id=COALESCE(EXCLUDED.source_id, sec_threat_indicators.source_id),
+       tags=(SELECT COALESCE(jsonb_agg(DISTINCT tag), '[]'::jsonb)
+             FROM jsonb_array_elements_text(sec_threat_indicators.tags || EXCLUDED.tags) AS tag)`,
+		DefaultTenant, kind, value, hash, in.Confidence, validFrom, in.ValidUntil, sourceArg, actor, string(tagsJSON))
 	return err
 }
 
@@ -1107,6 +1303,7 @@ type ThreatIndicator struct {
 	ValidUntil *time.Time `json:"valid_until"`
 	Status     string     `json:"status"`
 	SourceID   *int64     `json:"source_id"`
+	Tags       []string   `json:"tags"`
 	CreatedAt  time.Time  `json:"created_at"`
 }
 
@@ -1117,6 +1314,7 @@ type IndicatorInput struct {
 	Confidence float64
 	ValidFrom  time.Time
 	ValidUntil *time.Time
+	Tags       []string
 }
 
 // NormalizeIndicator validates an indicator and returns its canonical type and
@@ -1215,7 +1413,7 @@ func (d *DB) ListThreatIndicators(kind string, limit int) ([]*ThreatIndicator, e
 	query := `
 SELECT id, type, value, value_hash, confidence, valid_from, valid_until,
        CASE WHEN valid_until IS NOT NULL AND valid_until < now() THEN 'expired' ELSE status END,
-       source_id, created_at
+       source_id, tags, created_at
 FROM sec_threat_indicators WHERE tenant_id=$1`
 	args := []any{DefaultTenant}
 	if kind != "" {
@@ -1231,11 +1429,49 @@ FROM sec_threat_indicators WHERE tenant_id=$1`
 	out := []*ThreatIndicator{}
 	for rows.Next() {
 		var i ThreatIndicator
+		var tags []byte
 		if err := rows.Scan(&i.ID, &i.Type, &i.Value, &i.ValueHash, &i.Confidence,
-			&i.ValidFrom, &i.ValidUntil, &i.Status, &i.SourceID, &i.CreatedAt); err != nil {
+			&i.ValidFrom, &i.ValidUntil, &i.Status, &i.SourceID, &tags, &i.CreatedAt); err != nil {
 			return nil, err
 		}
+		i.Tags = decodeStringArray(tags)
 		out = append(out, &i)
 	}
 	return out, rows.Err()
+}
+
+// NormalizeIndicatorTags trims, lowercases, deduplicates and bounds IOC tags so
+// a hostile feed cannot grow the column without limit.
+func NormalizeIndicatorTags(tags []string) []string {
+	if len(tags) == 0 {
+		return []string{}
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		tag = strings.ToLower(strings.TrimSpace(tag))
+		if tag == "" || seen[tag] {
+			continue
+		}
+		if utf8.RuneCountInString(tag) > 128 {
+			tag = string([]rune(tag)[:128])
+		}
+		seen[tag] = true
+		out = append(out, tag)
+		if len(out) == 32 {
+			break
+		}
+	}
+	return out
+}
+
+func decodeStringArray(raw []byte) []string {
+	if len(raw) == 0 {
+		return []string{}
+	}
+	var out []string
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return []string{}
+	}
+	return out
 }

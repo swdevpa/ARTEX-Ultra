@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/security/secretbox"
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // pgx database/sql driver ("pgx")
 )
@@ -96,7 +97,32 @@ func DSN() (dsn, source string, err error) {
 
 // DB wraps the shared *sql.DB. PG handles its own connection pool + concurrency
 // (MVCC), so unlike the old SQLite store there is no process-wide write mutex.
-type DB struct{ *sql.DB }
+//
+// secrets encrypts credentials stored in settings (web-search API keys, source
+// auth tokens). It is optional: a nil box passes values through, which keeps
+// tests and legacy databases working.
+type DB struct {
+	*sql.DB
+	secrets *secretbox.Box
+}
+
+// WithSecrets attaches the encryption box used for stored credentials. The
+// server calls this right after Open; tests that only exercise plaintext paths
+// can skip it.
+func (d *DB) WithSecrets(box *secretbox.Box) *DB {
+	d.secrets = box
+	return d
+}
+
+// SealSecret encrypts a credential for storage.
+func (d *DB) SealSecret(plaintext string) (string, error) {
+	return d.secrets.Seal(plaintext)
+}
+
+// OpenSecret decrypts a stored credential. Plaintext legacy values pass through.
+func (d *DB) OpenSecret(stored string) (string, error) {
+	return d.secrets.Open(stored)
+}
 
 // ensureDatabase connects to the postgres system database and creates the target
 // database if it does not exist. dsn must be a postgres:// URL.
@@ -153,7 +179,7 @@ func Open(dsn string) (*DB, error) {
 		sqlDB.Close()
 		return nil, fmt.Errorf("ping postgres (%s): %w", config.Redact(dsn), err)
 	}
-	d := &DB{sqlDB}
+	d := &DB{DB: sqlDB}
 	// pgx runs multi-statement Exec via the simple protocol when there are no args.
 	// Keep the dedicated lock connection checked out until both DDL and seeding
 	// finish so concurrent application instances cannot initialize out of order.

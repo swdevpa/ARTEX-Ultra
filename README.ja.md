@@ -1,16 +1,40 @@
 <div align="center">
 
-# ARTEX — グローバル版
+# 🛡️ ARTEX Ultra
 
-**LLM マルチエージェントが駆動する自律型ペネトレーションテストシステム**（Go バックエンド + Next.js フロントエンド）
+### 自律型ペネトレーションテスト · 自己防衛ランタイム · 全行程の監査
 
-UI と生成される出力はデフォルトで英語になっており、**設定（システム → 設定 → 表示言語）で韓国語・中国語・スペイン語・日本語に切り替えられます。** 言語を変えると、エージェントが生成するレポート・要約・チャット応答の言語も一緒に変わります。
+**自らを防御するセキュリティエージェント基盤**（Go バックエンド + Next.js フロントエンド）: LLM マルチエージェントのペネトレーションテストに、すべてのツール呼び出しを説明・監査するポリシーゲートを重ねました。
+
+<br>
+
+[![Follow on X](https://img.shields.io/badge/フォロー-@dahaozi130-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/dahaozi130)
+[![GitHub](https://img.shields.io/github/stars/markmini1234/ARTEX-Ultra?style=for-the-badge&logo=github&color=181717)](https://github.com/markmini1234/ARTEX-Ultra)
+[![license: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue?style=for-the-badge)](LICENSE)
+
+<br>
 
 日本語 · [English](README.md) · [한국어](README.ko.md) · [中文](README.zh.md) · [Español](README.es.md)
 
-[![ci](https://github.com/jiwoochris/artex-global/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jiwoochris/artex-global/actions/workflows/ci.yml) [![detections](https://github.com/jiwoochris/artex-global/actions/workflows/detections.yml/badge.svg?branch=main)](https://github.com/jiwoochris/artex-global/actions/workflows/detections.yml) [![web](https://github.com/jiwoochris/artex-global/actions/workflows/web.yml/badge.svg?branch=main)](https://github.com/jiwoochris/artex-global/actions/workflows/web.yml) [![license: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+<sub>
+
+[![ci](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/ci.yml)
+[![detections](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/detections.yml/badge.svg?branch=main)](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/detections.yml)
+[![web](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/web.yml/badge.svg?branch=main)](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/web.yml)
+
+</sub>
+
+<br>
+
+<img src="screenshots/en/dashboard.png" alt="ARTEX Ultra ダッシュボード" width="900">
+
+<sub>マルチエージェント・ペネトレーション · ランタイムガード · 脅威インテリジェンス · ハッシュチェーン監査 — 単一の Go バイナリ。</sub>
 
 </div>
+
+---
+
+UI と生成される出力はデフォルトで英語になっており、**設定（システム → 設定 → 表示言語）で韓国語・中国語・スペイン語・日本語に切り替えられます。** 言語を変えると、エージェントが生成するレポート・要約・チャット応答の言語も一緒に変わります。
 
 ---
 

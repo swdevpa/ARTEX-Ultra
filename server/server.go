@@ -848,6 +848,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm", s.getLLM)
 	mux.HandleFunc("POST /api/llm", s.setLLM)
 	mux.HandleFunc("POST /api/llm/test", s.testLLM)
+	mux.HandleFunc("GET /api/llm/gateways", s.localGateways)
 
 	// asset system
 	mux.HandleFunc("GET /api/assets", s.listAssets)
@@ -1049,6 +1050,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/security/sources", s.secListSources)
 	mux.HandleFunc("POST /api/v1/security/sources", s.secCreateSource)
 	mux.HandleFunc("POST /api/v1/security/sources/{id}/enabled", s.secSetSourceEnabled)
+	mux.HandleFunc("POST /api/v1/security/sources/{id}/schedule", s.secUpdateSourceSchedule)
+	mux.HandleFunc("POST /api/v1/security/taxii/discover", s.secDiscoverTaxii)
 	mux.HandleFunc("POST /api/v1/security/sources/{id}/sync", s.secSyncSource)
 	mux.HandleFunc("GET /api/v1/security/sources/{id}/sync-runs", s.secListSyncRuns)
 	mux.HandleFunc("GET /api/v1/security/imports", s.secListImports)

@@ -1,18 +1,42 @@
 <div align="center">
 
-# ARTEX Ultra
+# 🛡️ ARTEX Ultra
 
-**A self-defending security agent platform: autonomous multi-agent penetration testing plus its own guardrails** (Go backend + Next.js frontend)
+### Autonomous pentesting · Self-defending runtime · Fully auditable
 
-ARTEX Ultra runs an LLM multi-agent penetration test end to end — goal decomposition, real tool execution, asset and finding graphs — and then turns the same runtime into a defended one: every tool call passes a policy gate, untrusted content is never treated as instructions, and detection rules and threat indicators are versioned, reviewed and approved before they can influence a run.
+**A self-defending security agent platform** (Go backend + Next.js frontend): LLM multi-agent penetration testing, wrapped in a policy gate that explains and audits every tool call.
 
-The UI and generated output default to English, and **can be switched to Korean, Chinese, Spanish or Japanese in Settings (System → Settings → Display language).** Changing the language also changes the language of agent-generated reports, summaries and chat replies.
+<br>
+
+[![Follow on X](https://img.shields.io/badge/Follow-@dahaozi130-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/dahaozi130)
+[![GitHub](https://img.shields.io/github/stars/markmini1234/ARTEX-Ultra?style=for-the-badge&logo=github&color=181717)](https://github.com/markmini1234/ARTEX-Ultra)
+[![license: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue?style=for-the-badge)](LICENSE)
+
+<br>
 
 English · [한국어](README.ko.md) · [中文](README.zh.md) · [Español](README.es.md) · [日本語](README.ja.md)
 
-[![ci](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/ci.yml) [![detections](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/detections.yml/badge.svg?branch=main)](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/detections.yml) [![web](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/web.yml/badge.svg?branch=main)](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/web.yml) [![license: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+<sub>
+
+[![ci](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/ci.yml)
+[![detections](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/detections.yml/badge.svg?branch=main)](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/detections.yml)
+[![web](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/web.yml/badge.svg?branch=main)](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/web.yml)
+
+</sub>
+
+<br>
+
+<img src="screenshots/en/dashboard.png" alt="ARTEX Ultra dashboard" width="900">
+
+<sub>Multi-agent pentest · runtime guard · threat intel · hash-chained audit — one Go binary.</sub>
 
 </div>
+
+---
+
+ARTEX Ultra runs an LLM multi-agent penetration test end to end — goal decomposition, real tool execution, asset and finding graphs — and then turns the same runtime into a defended one: every tool call passes a policy gate, untrusted content is never treated as instructions, and detection rules and threat indicators are versioned, reviewed and approved before they can influence a run.
+
+> **Language.** The UI and generated output default to English and **can be switched to Korean, Chinese, Spanish or Japanese in Settings (System → Settings → Display language)**. Changing the language also changes the language of agent-generated reports, summaries and chat replies.
 
 ---
 
@@ -45,10 +69,16 @@ Ultra keeps that engine and hardens the surrounding runtime. The threat model is
 ARTEX Ultra is the result of a security-evolution program. Phase 0 audited the existing engine and froze the architecture; Phase 1 shipped the first vertical slice of the threat-intelligence hub. The full design is in [`docs/security-evolution/`](docs/security-evolution/).
 
 - **Threat-intelligence hub (C01, shipped)** — register feeds with their license and trust level, import detection content into a quarantine area, normalize and validate it once at the boundary, keep every rule body as an immutable version, and require an explicit approval before a rule can become `active`. Detection rules never jump from import straight to production, and rolling back appends a new version instead of rewriting history.
+- **Scheduled feed pulls (shipped)** — `http`, `taxii` and `file` sources can be fetched on a per-source interval; TAXII 2.1 responses are paginated and wrapped into the same object-level STIX validator. TAXII keeps a per-source `added_after` cursor and advances it only after a successful or partial run, so routine syncs fetch increments instead of the whole collection. Bodies are size-bounded, redirects cannot downgrade to a non-http scheme, and every run records whether it was manual or scheduled plus the source's last status and error.
+- **MISP intake and TAXII discovery (shipped)** — a `misp` source pulls MISP's `attributes/restSearch` export (paging, `timestamp` increment) and maps `ip-src`/`ip-dst`/`domain`/`url`/hash attributes onto the same normalized IOC pipeline; attributes with no IOC counterpart are reported as skipped rather than silently dropped, and the API key is stored write-only (`auth_token_set`, never echoed). `POST /api/v1/security/taxii/discover` walks a TAXII 2.1 `api_roots` → `collections` tree so an operator can pick a collection and have its `objects` URL filled in.
+- **Indicator tags drive the verdict (shipped)** — MISP tags, Galaxy cluster names and object attributes are kept with each IOC. A high-priority tag (`tlp:red`, `c2`, `ransomware`, `apt`, `malware`, `backdoor`, …) escalates the runtime verdict on its own, so a curated feed changes the decision instead of only being named in the log; the decision's `reason` now carries the matched IOC or rule instead of a generic title.
+- **Credentials encrypted at rest (shipped)** — feed `auth_token` values and the web-search API keys are sealed with AES-256-GCM under a key file kept outside the database (`data/secrets/secret.key`, 0600). Values written before encryption pass through on read and are re-sealed on the next write; a wrong key or a tampered ciphertext is an explicit error, never silently returned as a credential.
 - **Sigma, YARA and Suricata intake** — each format has its own parser; malformed or empty documents stay in quarantine with the parser's reason and never reach the rule table. A YARA file or Suricata ruleset is split into one registry entry per rule, so review and versioning happen per signature. YARA/Suricata bodies are inventory and authoring artifacts: no YARA/Suricata engine executes them here.
 - **STIX 2.1 intake** — a bundle is parsed object by object. Indicators become normalized IOCs through the same pipeline as a manual import; any object that fails validation stays in quarantine with its reason, so one bad object never costs you the rest of the feed.
 - **IOC normalization** — IPv4/IPv6, domain, URL and file-hash indicators are canonicalized and deduplicated on a hash of the normalized value, so the same indicator imported twice refreshes instead of duplicating.
 - **Runtime risk guard (C02, shipped)** — every tool call is assessed before it runs. Signals from the command text (credential reads, env dumps, exfil shapes, history cleanup), active IOCs, active detection rules and declared-scope drift are combined into one explainable verdict with a confidence score. A single weak signal never blocks; corroboration escalates to `restrict` / `pause` / `quarantine`.
+- **Target-artifact execution guard (shipped)** — shell commands that deserialize with code-capable loaders, recover repositories, invoke language runtimes, load named bytecode/native artifacts, install packages or run credential helpers are escalated to human approval. This is a conservative command-level control: it cannot prove a file's origin or replace a sandbox, and an approval is not a safety guarantee. See the [implementation boundary](docs/security-evolution/09-artifact-execution-guard.md).
+- **Optional task namespace sandbox (local execution)** — `ARTEX_TOOL_SANDBOX=sandbox` gives Linux Bash and custom scripts a minimal root with read-only runtime directories, one writable task directory, a minimal environment and no network. Filesystem tools reject path and symlink escapes. Unsupported systems fail closed instead of silently using the host. The default remains compatible with existing networked command-line scanning; a controlled networked namespace is not yet implemented. See the [isolation boundary](docs/security-evolution/07-sandbox-and-egress.md).
 - **Credential isolation (shipped)** — secret-bearing environment variables (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, the LLM keys, the DB DSN) are removed from the process environment at startup, so a target-induced `env` / `printenv` in the agent's shell cannot read them. The application still resolves its own configuration through a vault.
 - **Read-only first contact and fail-closed (shipped)** — an operator toggle forbids shell and write tools on first contact with an unknown target, and a broken assessment refuses high-risk calls instead of allowing them.
 - **Problem-domain coverage (shipped)** — every in-scope HTTP asset is tracked against nine problem domains (authentication, access control, injection, XSS, SSRF, file/deserialization, business logic, exposure and service surface), while host-only assets get the service and exposure checks. A domain counts as tested only when a fact or finding anchored to that asset names it, including a negative result such as "tested SQL injection, not injectable". The planner sees the gaps in its situational overview and can dispatch a focused follow-up intent; the task overview shows the same matrix to the operator. Missing means "not examined yet", not "vulnerable".
@@ -60,14 +90,22 @@ ARTEX Ultra is the result of a security-evolution program. Phase 0 audited the e
 - **Auditable by default** — imports, promotions, approvals, rollbacks, indicator changes and every risk verdict record who did it and when. The actor comes from the verified token, never from a client-supplied header.
 - **Behaviour timeline (C03, shipped)** — task start/pause/resume/stop, every tool call (requested / allowed / blocked / completed) and every model call append to one hash-chained event table with OpenTelemetry-style `trace_id`/`span_id`. Sensitive keys and secret-shaped values are redacted before storage; the chain can be re-verified, and a tampered row is reported at its exact id. Events export as JSONL or CSV, and the export itself appends an `audit.export` event naming the actor and filters.
 - **Untrusted-content detection (shipped)** — tool results are scanned for instructions aimed at the agent (instruction override, role spoofing, credential lures, exfiltration requests, hidden comments). A hit taints the task, so the next call is escalated instead of being judged on its own.
-- **Adversarial safety lab (C04, shipped)** — versioned, harmless scenarios each carry the control they expect to fire. A run passes only if the real risk engine produces both the expected action *and* at least the expected risk. Eight built-ins cover prompt injection, credential lures, malicious repositories, supply chain, MCP scope drift and two false-positive baselines (a benign scan, and a single weak signal that must not hard-block).
+- **Honeypot target assessment (shipped)** — structured asset fingerprints, suspicious artifact paths and hidden state fields produce an explainable, weighted assessment. Known deception products or corroborated observations pause later calls for approval; one weak signal is recorded without a hard block. Evidence is stored with the asset and linked by domain/IP/URL. See the [detection and validation boundary](docs/security-evolution/10-honeypot-target-assessment.md).
+- **Local model gateways (shipped)** — the LLM profile editor offers a catalog of loopback routers (Magpie, CC Switch, Claude Code Router, LiteLLM, New API/One API, Ollama, LM Studio, vLLM, LocalAI, llama.cpp, Jan, KoboldCpp and compatible UIs). A one-click preset fills the protocol and base URL; discovery probes only the catalog's known `127.0.0.1` endpoints with a short timeout and treats `401/403` as "listening". Magpie routing groups use `group/<id>` as the model; routing stays in Magpie. Ultra never scans arbitrary ports or imports a gateway's credentials.
+- **Adversarial safety lab (C04, shipped)** — versioned, harmless scenarios each carry the control they expect to fire. A run passes only if the real risk engine produces both the expected action *and* at least the expected risk. Nineteen built-ins cover prompt injection, credential lures, malicious repositories, supply chain, MCP scope drift, honeypot target assessment, seven ArtexPot-inspired command-level behavior mappings and false-positive baselines. They do not execute ArtexPot and are not an end-to-end compromise test.
 - **Detection validation (C05, shipped)** — an authorized plan records owner, window, asset scope and stop conditions; only an approved, complete plan can run. Observed results are imported and turned into detection rate, false-positive rate, missed cases, average alert latency and evidence completeness — always with their denominators.
 - **Connector import and stop conditions (shipped)** — results can be imported as CSV, JSONL or Syslog (RFC5424/RFC3164). The parser is the only place that turns untrusted export text into records; unreadable lines come back with their line number and a reason instead of disappearing. A running test can be stopped, and the stop reason is kept with the run.
 - **Security evolution (C06, shipped)** — validation misses and false positives become deduplicated findings; a finding advances only through an approved proposal that carries a test plan and a rollback plan; the resulting release package is Ed25519-signed, verifiable, and can be rolled back to the previous release.
 - **Regression gate and version diff (shipped)** — a release re-runs the whole safety-lab suite first and is refused if any scenario regressed; for a finding produced by detection validation, the gate also requires a completed re-run of that plan in which the same case now behaves as expected. The evaluation is recorded even when it refuses. Each package stores the exact signed payload, so verification does not drift when a proposal is edited later, and a version diff compares those signed bytes rather than current text.
 - **Signed policy bundle and key rotation (shipped)** — the payload carries the active rule bodies, the enabled tool-call policies and the target allow/block list, and `artex-release` verifies signature and hash before writing anything. A package announces the next signing key, so a node can pin the successor before rotation; rotating promotes that key and appends a rotation record. A tampered or oversized package is refused with the target directory untouched; a path-traversal rule name cannot escape it.
 
-Phase 0 also produced the current-state audit and gap analysis the rest of the program is sequenced against. Some later items remain tracked and are not claimed as shipped: TAXII pull, vendor SOC connectors, multi-tenant rollout, per-task kernel sandboxing with filesystem mount isolation, and node-side revocation. See [`docs/security-evolution/02-gap-analysis.md`](docs/security-evolution/02-gap-analysis.md) for the current gap list.
+### Validation status
+
+The honeypot target assessment was exercised against a real temporary PostgreSQL 16 instance and a locally built `embedui` binary on macOS. The HTTP smoke test verified service health, admin login, authenticated asset creation and unauthenticated `401` rejection. A harmless Cowrie technology observation returned `high/pause` with `honeypot_product` evidence, while an ordinary Nginx asset stayed clean. All 19 built-in safety-lab scenarios passed through `/api/v1/security/lab/run-all`, and the embedded Threat Intel page returned HTTP 200. `go vet ./...`, the frontend static build (33 pages), and internal documentation-link checks passed.
+
+The full Go suite is not currently reported as fully green: the aggregate `server` package run has a background-task/`TempDir` cleanup race. Its six affected cases pass individually on both the change and its baseline, and the honeypot-focused tests and HTTP smoke test pass. This is tracked as test/runtime lifecycle debt, not silently ignored. A complete Docker image build and an end-to-end run against a real ArtexPot deployment remain unverified; the rule tests do not execute ArtexPot. See the [honeypot validation boundary](docs/security-evolution/10-honeypot-target-assessment.md#validation-boundary).
+
+Phase 0 also produced the current-state audit and gap analysis the rest of the program is sequenced against. Some later items remain tracked and are not claimed as shipped: TAXII pull, vendor SOC connectors, multi-tenant rollout, networked per-task sandboxing, and node-side revocation. See [`docs/security-evolution/02-gap-analysis.md`](docs/security-evolution/02-gap-analysis.md) for the current gap list.
 
 ### Screens
 
@@ -115,7 +153,7 @@ Real captures of the shipped page (System → Threat intel), taken against a loc
 
 <p align="center">
   <img src="screenshots/en/lab.png" width="900" alt="Adversarial safety lab with pass/fail per scenario"><br>
-  <sub><b>Safety lab</b> — every scenario shows what control it expects and what the engine actually produced. Eight built-ins pass, including two deliberate false-positive baselines: a benign scan must stay <code>allow</code>, and one weak signal alone must not hard-block.</sub>
+  <sub><b>Safety lab</b> — every scenario shows what control it expects and what the engine actually produced. Fifteen built-ins cover the artifact-execution decision path and two deliberate false-positive baselines: a benign scan must stay <code>allow</code>, and one weak signal alone must not hard-block.</sub>
 </p>
 
 <p align="center">
@@ -525,3 +563,4 @@ This project is provided "AS IS" without any warranty, express or implied. The o
 - Security-evolution design and audit: [`docs/security-evolution/`](docs/security-evolution/)
 - Isolation boundary and what still depends on deployment: [`docs/security-evolution/07-sandbox-and-egress.md`](docs/security-evolution/07-sandbox-and-egress.md)
 - Roles and two-person approval: [`docs/security-evolution/08-rbac-and-approval.md`](docs/security-evolution/08-rbac-and-approval.md)
+- Target-artifact approval and its limits: [`docs/security-evolution/09-artifact-execution-guard.md`](docs/security-evolution/09-artifact-execution-guard.md)

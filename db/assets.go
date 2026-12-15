@@ -9,6 +9,9 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/Autumn-27/artex/security/policy"
 )
 
 // =====================================================================
@@ -81,6 +84,45 @@ type ParamItem struct {
 type PortService struct {
 	Port    int    `json:"port"`
 	Service string `json:"service,omitempty"`
+}
+
+// RecordAssetHoneypot preserves an explainable target assessment on an asset.
+// A persistence failure is returned rather than making the insert appear fully
+// processed; the caller can keep the item's ID alongside the error.
+func (s *AssetStore) RecordAssetHoneypot(id int64, metadata policy.HoneypotMetadata) error {
+	raw, err := json.Marshal(metadata)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.Exec(`
+UPDATE assets
+SET extra = jsonb_set(COALESCE(extra, '{}'::jsonb), '{honeypot}', $2::jsonb, true)
+WHERE id = $1`, id, raw)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return fmt.Errorf("asset %d not found while recording honeypot assessment", id)
+	}
+	return nil
+}
+
+// AssessAndRecordAssetHoneypot is shared by the agent and HTTP asset entry
+// points. A nil result means there was nothing suspicious to persist.
+func (s *AssetStore) AssessAndRecordAssetHoneypot(id int64, observation policy.HoneypotObservation) (*policy.HoneypotMetadata, error) {
+	assessment := policy.AssessHoneypot(observation)
+	if len(assessment.Signals) == 0 {
+		return nil, nil
+	}
+	metadata := policy.NewHoneypotMetadata(assessment, time.Now().UTC().Format(time.RFC3339))
+	if err := s.RecordAssetHoneypot(id, metadata); err != nil {
+		return nil, err
+	}
+	return &metadata, nil
 }
 
 // AssetStore operates on the assets table.

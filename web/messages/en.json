@@ -3395,7 +3395,8 @@
       },
       "model": {
         "label": "Model",
-        "loadTitle": "Load available models from the API"
+        "loadTitle": "Load available models from the API",
+        "magpieHint": "Magpie routing group: use <code>group/&lt;id&gt;</code>. The members and smart/order/rotate/usage/pace strategy stay in Magpie."
       },
       "baseUrl": {
         "label": "Base URL (optional)"
@@ -3479,7 +3480,15 @@
         "created": "Created: {name} (use it by clicking \"Set active\" on its card)",
         "savedActive": "Saved. The active profile applies immediately, no restart needed",
         "saved": "Saved",
-        "saveFailed": "Save failed: {msg}"
+        "saveFailed": "Save failed: {msg}",
+        "groupRequired": "Enter a routing group after group/ (for example group/daily-coding)"
+      },
+      "gateway": {
+        "label": "Local model gateway",
+        "hint": "Choose a detected local router, or add any OpenAI/Anthropic-compatible endpoint below.",
+        "detected": "Detected · {n} models",
+        "customHint": "Green means the loopback port answered. CC Switch/CCR may need their own key; Magpie uses group/<id> as the model.",
+        "loadFailed": "Gateway discovery failed: {msg}"
       }
     },
     "retryLayer": {
@@ -3948,7 +3957,27 @@
       "disable": "Disable",
       "empty": "No sources registered yet.",
       "add": "Add source",
-      "uri": "URL / repository"
+      "uri": "URL / repository",
+      "lastSync": "Last sync",
+      "never": "Never synced",
+      "syncNow": "Sync now",
+      "syncing": "Syncing…",
+      "syncDone": "Sync finished: {imported} imported, {rejected} rejected",
+      "schedule": "Schedule",
+      "scheduleTitle": "Sync schedule — {name}",
+      "scheduleHint": "Interval 0 disables automatic pulls. Only http, taxii and file sources can be pulled.",
+      "scheduleSaved": "Sync schedule saved",
+      "format": "Content format",
+      "intervalHours": "Interval (hours)",
+      "mispToken": "MISP API key",
+      "mispTokenHint": "Stored write-only; the API never returns it. Required for MISP sources.",
+      "discover": "Discover TAXII",
+      "discoverTitle": "TAXII collection discovery",
+      "discoverHint": "Enter the TAXII 2.1 server base URL; discovery lists collections and fills in the objects URL for you.",
+      "discoverBase": "Base URL",
+      "discoverToken": "Bearer token (optional)",
+      "discoverEmpty": "No collections advertised by this server.",
+      "useCollection": "Use this collection"
     },
     "imports": {
       "rule": "Rule",
@@ -4020,7 +4049,8 @@
       "confidence": "Confidence",
       "validUntil": "Valid until",
       "status": "Status",
-      "empty": "No indicators yet."
+      "empty": "No indicators yet.",
+      "tags": "Tags"
     },
     "runtime": {
       "policyTitle": "Runtime policy",

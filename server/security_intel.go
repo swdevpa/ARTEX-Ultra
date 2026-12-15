@@ -37,14 +37,17 @@ func (s *Server) secCreateSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name       string `json:"name"`
-		SourceType string `json:"source_type"`
-		SourceURI  string `json:"source_uri"`
-		License    string `json:"license"`
-		LicenseURL string `json:"license_url"`
-		TrustLevel string `json:"trust_level"`
-		Enabled    *bool  `json:"enabled"`
-		Notes      string `json:"notes"`
+		Name                string `json:"name"`
+		SourceType          string `json:"source_type"`
+		SourceURI           string `json:"source_uri"`
+		License             string `json:"license"`
+		LicenseURL          string `json:"license_url"`
+		TrustLevel          string `json:"trust_level"`
+		Enabled             *bool  `json:"enabled"`
+		Notes               string `json:"notes"`
+		DefaultFormat       string `json:"default_format"`
+		SyncIntervalSeconds int    `json:"sync_interval_seconds"`
+		AuthToken           string `json:"auth_token"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, 400, "bad json: "+err.Error())
@@ -55,14 +58,17 @@ func (s *Server) secCreateSource(w http.ResponseWriter, r *http.Request) {
 		enabled = *req.Enabled
 	}
 	src, err := pg.CreateSecuritySource(db.SecuritySourceInput{
-		Name:       req.Name,
-		SourceType: req.SourceType,
-		SourceURI:  req.SourceURI,
-		License:    req.License,
-		LicenseURL: req.LicenseURL,
-		TrustLevel: req.TrustLevel,
-		Enabled:    enabled,
-		Notes:      req.Notes,
+		Name:                req.Name,
+		SourceType:          req.SourceType,
+		SourceURI:           req.SourceURI,
+		License:             req.License,
+		LicenseURL:          req.LicenseURL,
+		TrustLevel:          req.TrustLevel,
+		Enabled:             enabled,
+		Notes:               req.Notes,
+		DefaultFormat:       req.DefaultFormat,
+		SyncIntervalSeconds: req.SyncIntervalSeconds,
+		AuthToken:           req.AuthToken,
 	})
 	switch {
 	case errors.Is(err, db.ErrSecuritySourceConflict):
@@ -140,7 +146,25 @@ func (s *Server) secSyncSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Documents) == 0 {
-		writeErr(w, 400, errSecContentRequired)
+		src, err := pg.GetSecuritySource(id)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if src == nil {
+			writeErr(w, 404, errSecSourceMissing)
+			return
+		}
+		if src.SourceType != "http" && src.SourceType != "taxii" && src.SourceType != "file" && src.SourceType != "misp" {
+			writeErr(w, 400, errSecContentRequired)
+			return
+		}
+		out, err := s.pullSecuritySource(r.Context(), src, "manual", securityActor(r))
+		if err != nil {
+			writeErr(w, 502, err.Error())
+			return
+		}
+		writeJSON(w, 200, out)
 		return
 	}
 	if len(req.Documents) > 500 {
@@ -148,7 +172,7 @@ func (s *Server) secSyncSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := securityActor(r)
-	run, err := pg.StartSourceSyncRun(id, actor)
+	run, err := pg.StartSourceSyncRunWithTrigger(id, actor, "manual")
 	if errors.Is(err, db.ErrSecuritySourceNotFound) {
 		writeErr(w, 404, errSecSourceMissing)
 		return

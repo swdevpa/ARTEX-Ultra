@@ -3395,7 +3395,8 @@
       },
       "model": {
         "label": "모델",
-        "loadTitle": "API에서 사용 가능한 모델 불러오기"
+        "loadTitle": "API에서 사용 가능한 모델 불러오기",
+        "magpieHint": "Magpie 라우팅 그룹은 <code>group/&lt;id&gt;</code>로 지정합니다. 구성원과 smart/order/rotate/usage/pace 전략은 Magpie가 관리합니다."
       },
       "baseUrl": {
         "label": "Base URL (선택)"
@@ -3479,7 +3480,15 @@
         "created": "새로 만들었습니다: {name}(카드에서 「활성으로 설정」을 눌러 사용)",
         "savedActive": "저장했습니다. 활성 설정은 즉시 적용되며 재시작이 필요 없습니다",
         "saved": "저장했습니다",
-        "saveFailed": "저장 실패: {msg}"
+        "saveFailed": "저장 실패: {msg}",
+        "groupRequired": "group/ 뒤에 라우팅 그룹 id를 입력하세요(예: group/daily-coding)"
+      },
+      "gateway": {
+        "label": "로컬 모델 게이트웨이",
+        "hint": "감지된 로컬 라우터를 고르거나, 아래에 OpenAI/Anthropic 호환 주소를 직접 입력하세요.",
+        "detected": "감지됨 · 모델 {n}개",
+        "customHint": "초록색은 루프백 포트가 응답했다는 뜻입니다. CC Switch/CCR은 자체 키가 필요할 수 있고, Magpie는 model에 group/<id>를 씁니다.",
+        "loadFailed": "게이트웨이 검색 실패: {msg}"
       }
     },
     "retryLayer": {
@@ -3948,7 +3957,27 @@
       "disable": "비활성화",
       "empty": "등록된 소스가 없습니다.",
       "add": "소스 추가",
-      "uri": "URL / 저장소"
+      "uri": "URL / 저장소",
+      "lastSync": "마지막 동기화",
+      "never": "동기화 기록 없음",
+      "syncNow": "지금 동기화",
+      "syncing": "동기화 중…",
+      "syncDone": "동기화 완료: 가져옴 {imported}, 거부 {rejected}",
+      "schedule": "일정",
+      "scheduleTitle": "동기화 일정 — {name}",
+      "scheduleHint": "간격 0은 자동 수집을 끕니다. http·taxii·file 소스만 가져올 수 있습니다.",
+      "scheduleSaved": "동기화 일정을 저장했습니다",
+      "format": "콘텐츠 형식",
+      "intervalHours": "간격(시간)",
+      "mispToken": "MISP API 키",
+      "mispTokenHint": "쓰기 전용으로 저장되며 API가 값을 돌려주지 않습니다. MISP 소스에는 필수입니다.",
+      "discover": "TAXII 탐색",
+      "discoverTitle": "TAXII 컬렉션 탐색",
+      "discoverHint": "TAXII 2.1 서버의 기본 URL을 입력하면 컬렉션 목록을 보여 주고 objects URL을 자동으로 채웁니다.",
+      "discoverBase": "기본 URL",
+      "discoverToken": "Bearer 토큰(선택)",
+      "discoverEmpty": "이 서버가 공개한 컬렉션이 없습니다.",
+      "useCollection": "이 컬렉션 사용"
     },
     "imports": {
       "rule": "규칙",
@@ -4020,7 +4049,8 @@
       "confidence": "신뢰도",
       "validUntil": "유효 기한",
       "status": "상태",
-      "empty": "등록된 IOC 가 없습니다."
+      "empty": "등록된 IOC 가 없습니다.",
+      "tags": "태그"
     },
     "runtime": {
       "policyTitle": "실행 정책",

@@ -67,6 +67,7 @@ import type {
   LLMRetryOverride,
   LLMRetryPolicy,
   LLMTask,
+  LocalGateway,
   MCPServer,
   MCPTool,
   MissingSkill,
@@ -114,6 +115,7 @@ import type {
   TaskNode,
   TaskScopeRow,
   TaskTemplate,
+  TaxiiCollection,
   ThreatIndicator,
   TokenTotal,
   TokenUsage,
@@ -1050,6 +1052,7 @@ export const api = {
       proxy,
       profile_id,
     }),
+  localGateways: () => get<{ gateways: LocalGateway[] }>("/llm/gateways").then((r) => arr(r.gateways)),
 
   // ---- agents ----
   agents: () => get<{ agents: Agent[] }>("/agents").then((r) => arr(r.agents)),
@@ -1383,13 +1386,22 @@ export const api = {
     trust_level?: SecuritySource["trust_level"];
     enabled?: boolean;
     notes?: string;
+    default_format?: SecuritySource["default_format"];
+    sync_interval_seconds?: number;
+    auth_token?: string;
   }) => post<SecuritySource>("/v1/security/sources", input),
   setSecuritySourceEnabled: (id: number, enabled: boolean) =>
     post<SecuritySource>(`/v1/security/sources/${id}/enabled`, { enabled }),
+  updateSecuritySourceSchedule: (
+    id: number,
+    input: { sync_interval_seconds: number; default_format: SecuritySource["default_format"]; auth_token?: string },
+  ) => post<SecuritySource>(`/v1/security/sources/${id}/schedule`, input),
+  discoverTaxiiCollections: (base_url: string, auth_token?: string) =>
+    post<{ collections: TaxiiCollection[] }>("/v1/security/taxii/discover", { base_url, auth_token: auth_token ?? "" }),
   securitySyncRuns: (id: number) =>
     get<{ runs: SourceSyncRun[] }>(`/v1/security/sources/${id}/sync-runs`).then((r) => arr(r.runs)),
-  securitySyncSource: (id: number, documents: string[]) =>
-    post<{ run_id: number; status: string; imported: number; rejected: number; error: string }>(
+  securitySyncSource: (id: number, documents: string[] = []) =>
+    post<{ run_id: number; status: string; format?: string; imported: number; rejected: number; error?: string }>(
       `/v1/security/sources/${id}/sync`,
       { documents },
     ),

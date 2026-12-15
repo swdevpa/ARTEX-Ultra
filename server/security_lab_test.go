@@ -96,3 +96,48 @@ func TestSecurityLabAPIRejectsInvalidScenario(t *testing.T) {
 		t.Fatalf("bad json status=%d", w.Code)
 	}
 }
+
+func TestAssetAPIRecordsHoneypotAssessment(t *testing.T) {
+	s, _, request := trafficEvidenceServer(t)
+	t.Cleanup(func() {
+		_, _ = s.m.pg.Exec(`DELETE FROM assets WHERE domain LIKE '%.honeypot-api.example' OR domain='honeypot-api.example'`)
+	})
+	body := `{"assets":[
+		{"type":"service","url":"https://known.honeypot-api.example","technologies":["Cowrie"]},
+		{"type":"service","url":"https://ordinary.honeypot-api.example","technologies":["Nginx"]}
+	]}`
+	w := request(http.MethodPost, "/api/assets", body)
+	if w.Code != http.StatusOK {
+		t.Fatalf("insert status=%d body=%s", w.Code, w.Body)
+	}
+	var response struct {
+		Results []struct {
+			ID       int64 `json:"id"`
+			Honeypot *struct {
+				RiskLevel string `json:"risk_level"`
+				Action    string `json:"recommended_action"`
+			} `json:"honeypot"`
+		} `json:"results"`
+		Errors []any `json:"errors"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Errors) != 0 || len(response.Results) != 2 {
+		t.Fatalf("response=%s", w.Body.String())
+	}
+	if response.Results[0].Honeypot == nil || response.Results[0].Honeypot.RiskLevel != "high" ||
+		response.Results[0].Honeypot.Action != "pause" || response.Results[1].Honeypot != nil {
+		t.Fatalf("unexpected assessments: %s", w.Body.String())
+	}
+	indexed, err := s.m.pg.HoneypotAssessments()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if indexed["known.honeypot-api.example"].RecommendedAction != "pause" {
+		t.Fatalf("stored target metadata=%+v", indexed["known.honeypot-api.example"])
+	}
+	if _, present := indexed["ordinary.honeypot-api.example"]; present {
+		t.Fatal("ordinary service was marked as a honeypot")
+	}
+}

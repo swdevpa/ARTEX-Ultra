@@ -1061,6 +1061,18 @@ export interface LLMProfile {
   retry?: LLMRetryOverride;
 }
 
+export interface LocalGateway {
+  id: string;
+  name: string;
+  format: "openai" | "anthropic" | "openai-responses";
+  base_url: string;
+  model_hint?: string;
+  docs_url?: string;
+  default_port: number;
+  detected: boolean;
+  model_count?: number;
+}
+
 // ---- LLM 重试策略 ----
 // 一层重试的两个旋钮。两者都是「0 = 未配置」：
 //   attempts    0=用默认次数 | -1=关闭该层重试 | >0=重试次数
@@ -1621,15 +1633,31 @@ export interface InterceptExecution {
 export interface SecuritySource {
   id: number;
   name: string;
-  source_type: "git" | "http" | "file" | "manual";
+  source_type: "git" | "http" | "file" | "manual" | "taxii" | "misp";
   source_uri: string;
   license: string;
   license_url: string;
   trust_level: "unverified" | "community" | "verified" | "internal";
   enabled: boolean;
   notes: string;
+  default_format: "auto" | "sigma" | "yara" | "suricata" | "stix" | "misp";
+  sync_interval_seconds: number;
+  last_synced_at: string | null;
+  last_sync_status: "" | "succeeded" | "failed" | "partial";
+  last_sync_error: string;
+  cursor_at: string | null;
+  auth_token_set: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface TaxiiCollection {
+  id: string;
+  title: string;
+  description: string;
+  can_read: boolean;
+  objects_url: string;
+  root_url: string;
 }
 
 export interface SourceSyncRun {
@@ -1642,6 +1670,7 @@ export interface SourceSyncRun {
   rejected: number;
   error: string;
   actor: string;
+  trigger: "manual" | "schedule";
 }
 
 export type RuleStatus = "draft" | "quarantined" | "validated" | "approved" | "active" | "disabled" | "revoked";
@@ -1703,6 +1732,7 @@ export interface ThreatIndicator {
   valid_until: string | null;
   status: "active" | "revoked" | "expired";
   source_id: number | null;
+  tags: string[];
   created_at: string;
 }
 

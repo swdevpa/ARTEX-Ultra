@@ -28,3 +28,19 @@ func TestConfigFromOpenAIResponses(t *testing.T) {
 		t.Fatalf("NewProvider: %v", err)
 	}
 }
+
+// Magpie routing groups are selected by putting group/<id> in the OpenAI model
+// field. The gateway performs the routing; Ultra must not rewrite the model or
+// mistake the group reference for a model name.
+func TestConfigFromMagpieRoutingGroup(t *testing.T) {
+	c := ConfigFrom("openai", "group/daily-coding", "http://127.0.0.1:3425/v1/chat/completions", "magpie", "")
+	if c.Format != llm.FormatOpenAI {
+		t.Fatalf("format=%v, want FormatOpenAI", c.Format)
+	}
+	if c.Model != "group/daily-coding" {
+		t.Fatalf("model=%q, want the routing group unchanged", c.Model)
+	}
+	if c.BaseURL != "http://127.0.0.1:3425/v1" {
+		t.Fatalf("base_url=%q, want the API base", c.BaseURL)
+	}
+}

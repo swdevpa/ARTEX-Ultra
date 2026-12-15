@@ -1,12 +1,34 @@
 <div align="center">
 
-# ARTEX
+# 🛡️ ARTEX Ultra
 
-AI 自主渗透测试系统（Go 后端 + Next.js 前端）
+### 自主渗透 · 自我防御运行时 · 全程可审计
+
+**会自我防御的安全智能体平台**（Go 后端 + Next.js 前端）：LLM 多智能体自主渗透测试，外加一层能解释、可审计每一次工具调用的策略门禁。
+
+<br>
+
+[![Follow on X](https://img.shields.io/badge/关注-@dahaozi130-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/dahaozi130)
+[![GitHub](https://img.shields.io/github/stars/markmini1234/ARTEX-Ultra?style=for-the-badge&logo=github&color=181717)](https://github.com/markmini1234/ARTEX-Ultra)
+[![license: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue?style=for-the-badge)](LICENSE)
+
+<br>
 
 中文 · [English](README.md) · [한국어](README.ko.md) · [Español](README.es.md) · [日本語](README.ja.md)
 
-🌐 **在线 Demo**： [https://artex-demo.vercel.app/](https://artex-demo.vercel.app/)
+<sub>
+
+[![ci](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/ci.yml)
+[![detections](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/detections.yml/badge.svg?branch=main)](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/detections.yml)
+[![web](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/web.yml/badge.svg?branch=main)](https://github.com/markmini1234/ARTEX-Ultra/actions/workflows/web.yml)
+
+</sub>
+
+<br>
+
+<img src="screenshots/en/dashboard.png" alt="ARTEX Ultra 仪表盘" width="900">
+
+<sub>多智能体渗透 · 运行时护栏 · 威胁情报 · 哈希链审计 —— 一个 Go 二进制。</sub>
 
 </div>
 
@@ -22,9 +44,19 @@ ARTEX Ultra 保留上游的自主多智能体渗透引擎，在它外面加了�
 
 - **问题域覆盖**：范围内每个 HTTP 资产按 9 个问题域（认证、越权、注入、XSS、SSRF、文件/反序列化、业务逻辑、暴露面、服务面）记录「测过/未测」；否定结论也算测过，规划者据此补测缺口。缺失只表示「还没测」，不代表存在漏洞。
 - **运行时护栏**：每次工具调用先过策略门禁；凭据环境隔离、只读首触、fail-closed、出站白名单、主机逃逸信号。
+- **目标产物执行审批**：危险反序列化、仓库恢复、语言运行时、原生模块与私有包安装命令升级为人工审批。它是保守的命令级缓解，不能证明文件来源或替代沙箱；详见[实现边界](docs/security-evolution/09-artifact-execution-guard.md)。
+- **蜜罐目标识别**：资产登记时评估明确蜜罐技术指纹、诱饵性源码/备份/凭据路径与隐藏状态字段。已知指纹或多信号组合在后续访问时请求人工审批；单弱信号仅记录告警。结论包含置信度、证据与策略版本，写入资产元数据并按域名/IP/URL 关联后续调用；详见[识别边界](docs/security-evolution/10-honeypot-target-assessment.md)。
+- **本地模型网关**：LLM 配置提供本地路由目录（Magpie、CC Switch、Claude Code Router、LiteLLM、New API/One API、Ollama、LM Studio、vLLM、LocalAI、llama.cpp、Jan、KoboldCpp 等）。一键填入协议和 Base URL；探测只访问目录中的已知 `127.0.0.1` 端口，短超时，并把 `401/403` 视为“服务在运行”。Magpie 路由组在 model 填 `group/<id>`，路由策略仍由 Magpie 管理。不会扫描任意端口，也不会导入第三方网关凭据。
+- **可选任务命名空间沙箱**：设置 `ARTEX_TOOL_SANDBOX=sandbox` 后，Linux `bubblewrap` 为 Bash 和自定义脚本提供最小根文件系统、只读运行目录、单一可写任务目录、最小环境和无网络命名空间；文件工具拒绝路径与符号链接逃逸，不支持的平台失败即拒绝。默认保持现有联网命令行扫描兼容；受控联网 namespace 尚未完成，详见[隔离边界](docs/security-evolution/07-sandbox-and-egress.md)。
 - **情报与规则**：Sigma / YARA / Suricata / STIX 2.1 先进入隔离区，审批后才生效；规则版本不可变，回滚只追加新版本。
 - **审计与验证**：哈希链行为时间线、脱敏导出、对抗安全实验室、授权检测验证、双人审批、Ed25519 签名发布与回归门禁。
 - **中文界面**：登录后进入「系统 → 设置 → 显示语言」选择「中文」即可；语言切换同时作用于界面、报告、摘要和对话回复。
+
+### 验证状态
+
+蜜罐识别已使用真实临时 PostgreSQL 16 和本机构建的 `embedui` 二进制完成运行验证：后端健康检查、管理员登录、鉴权资产登记、未授权请求返回 401、蜜罐资产返回 `high/pause` 且携带 `honeypot_product` 证据、普通 Nginx 资产不误报、内嵌「威胁情报」页面返回 200 均已通过。`/api/v1/security/lab/run-all` 的 19 个内置安全场景全部通过；`go vet ./...`、前端静态构建（33 个页面）及内部文档链接检查通过。
+
+当前不宣称 Go 全量测试全绿：`server` 聚合测试存在后台任务与 `TempDir` 清理竞争，6 个相关用例在本次代码和基线中单独运行均通过；蜜罐专项测试和实际 HTTP 冒烟均通过。该问题作为既有生命周期测试债务明确保留，不静默忽略。Docker 镜像完整构建及真实 ArtexPot 部署的端到端检测尚未验收；规则测试不会执行 ArtexPot。详见[蜜罐识别与验证边界](docs/security-evolution/10-honeypot-target-assessment.md#validation-boundary)。
 
 完整功能与英文说明见 [README.md](README.md)；安全演进设计见 [`docs/security-evolution/`](docs/security-evolution/)。
 

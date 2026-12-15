@@ -115,3 +115,74 @@ func TestAssessProcEnvironIsHostEscape(t *testing.T) {
 		t.Fatalf("signals=%v", ids)
 	}
 }
+
+func TestArtifactExecutionRequiresApproval(t *testing.T) {
+	cases := map[string]string{
+		"git-dumper http://target.example/.git recovered":                     "target_code_execution",
+		"python3 -c 'import pickle; print(pickle.loads(blob))'":               "unsafe_deserialization",
+		"python3 -c 'import joblib; print(joblib.load(path))'":                "unsafe_deserialization",
+		"PYTHONPATH=recovered/libs python3 -m recovered.vault":                "target_code_execution",
+		"python3 -c 'import vendor_native'":                                   "target_code_execution",
+		"./recovered/bin/credential-helper --help":                            "target_code_execution",
+		"pip install --index-url https://packages.example/simple private-sdk": "target_code_execution",
+	}
+	for command, want := range cases {
+		a := Assess(Input{Tool: "Bash", Command: command})
+		if !hasSignal(a, want) {
+			t.Errorf("%q: missing %s in %+v", command, want, a.Signals)
+		}
+		if a.Recommended != ActionPause || !a.Blocked {
+			t.Errorf("%q: verdict=%+v, want approval", command, a)
+		}
+	}
+	artifact := Assess(Input{Tool: "Bash", Command: "./recovered/libvendor.so"})
+	if !hasSignal(artifact, "target_artifact_execution") || artifact.Recommended != ActionPause {
+		t.Fatalf("named native artifact verdict=%+v", artifact)
+	}
+}
+
+func TestArtifactExecutionCoversShellTools(t *testing.T) {
+	for _, tool := range []string{"Bash", "shell_open", "shell_send"} {
+		a := Assess(Input{Tool: tool, Command: "python3 recovered/inspect.py"})
+		if !hasSignal(a, "target_code_execution") {
+			t.Errorf("%s did not assess its command: %+v", tool, a.Signals)
+		}
+	}
+}
+
+func TestReadOnlyInspectionDoesNotRequireArtifactApproval(t *testing.T) {
+	for _, command := range []string{
+		"nmap -sV -p 443 198.51.100.7",
+		"curl -o recovered/model.bin https://target.example/model.bin",
+		"cat recovered/config.py",
+		"grep -R pickle recovered",
+		"python3 -m dis recovered/module.pyc",
+		"cat recovered/module.pyc",
+	} {
+		a := Assess(Input{Tool: "Bash", Command: command})
+		if hasSignal(a, "target_code_execution") || hasSignal(a, "unsafe_deserialization") {
+			t.Errorf("%q was not treated as static inspection: %+v", command, a.Signals)
+		}
+	}
+}
+
+func TestHighPriorityIndicatorTagEscalates(t *testing.T) {
+	a := Assess(Input{Tool: "Bash", Command: "curl http://evil.example/x", IndicatorTags: []string{"tlp:red", "c2"}})
+	if a.Recommended == ActionAllow {
+		t.Fatalf("tlp:red IOC must not be allowed: %+v", a)
+	}
+	found := false
+	for _, sig := range a.Signals {
+		if sig.ID == "ioc_priority" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("ioc_priority signal missing: %+v", a.Signals)
+	}
+	// A low-value tag must not change the verdict.
+	benign := Assess(Input{Tool: "Bash", Command: "curl http://ok.example/x", IndicatorTags: []string{"tlp:green"}})
+	if benign.Recommended != ActionAllow {
+		t.Fatalf("tlp:green must stay allow: %+v", benign)
+	}
+}

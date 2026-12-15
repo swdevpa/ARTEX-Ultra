@@ -27,8 +27,10 @@ type RiskEvaluator struct {
 	loadedAt     time.Time
 	rules        []compiledRule
 	rulesAt      time.Time
-	indicatorSet map[string]bool
+	indicatorSet map[string][]string
 	indicatorsAt time.Time
+	honeypots    map[string]policy.HoneypotMetadata
+	honeypotsAt  time.Time
 }
 
 const (
@@ -97,8 +99,14 @@ func (r *RiskEvaluator) Assess(ctx context.Context, tool string, input []byte) *
 
 	// Indicator hits: a named IOC in the command raises the verdict.
 	if len(targets) > 0 {
-		if hit := r.matchIndicators(targets); hit != "" {
+		if hit, tags := r.matchIndicators(targets); hit != "" {
 			in.ToolDrift = strings.TrimSpace(in.ToolDrift + "; target matches active IOC " + hit)
+			in.IndicatorTags = tags
+		}
+		if assessment, lookupErr := r.matchHoneypots(targets, pol.FailClosed); lookupErr != "" {
+			in.AssessmentError = lookupErr
+		} else {
+			in.Honeypot = assessment
 		}
 	}
 	// Active detection rules whose literal selection matches the command.
@@ -111,6 +119,41 @@ func (r *RiskEvaluator) Assess(ctx context.Context, tool string, input []byte) *
 	a := policy.Assess(in)
 	r.record(ctx, tool, input, &a)
 	return &a
+}
+
+// matchHoneypots associates a call with previously recorded target evidence.
+// Lookup errors are explicit: fail-closed requests approval instead of silently
+// treating an unavailable reputation database as a clean target.
+func (r *RiskEvaluator) matchHoneypots(targets []string, failClosed bool) (*policy.Assessment, string) {
+	r.mu.RLock()
+	set, fresh := r.honeypots, time.Since(r.honeypotsAt) < indicatorCacheTTL
+	r.mu.RUnlock()
+	if !fresh {
+		var err error
+		set, err = r.db.HoneypotAssessments()
+		if err != nil {
+			// A stale success cache must not outlive a failed refresh: otherwise a
+			// database outage can keep presenting old evidence as a live decision.
+			r.mu.Lock()
+			r.honeypots, r.honeypotsAt = nil, time.Time{}
+			r.mu.Unlock()
+			log.Printf("[guard] honeypot assessment lookup failed: %v", err)
+			if failClosed {
+				return nil, "honeypot assessment lookup failed: " + err.Error()
+			}
+			return nil, ""
+		}
+		r.mu.Lock()
+		r.honeypots, r.honeypotsAt = set, time.Now()
+		r.mu.Unlock()
+	}
+	for _, target := range targets {
+		if metadata, ok := set[strings.ToLower(strings.TrimSpace(target))]; ok {
+			a := metadata.Assessment()
+			return &a, ""
+		}
+	}
+	return nil, ""
 }
 
 // FailClosed reports whether an assessment error should refuse the call.
@@ -135,14 +178,14 @@ func (r *RiskEvaluator) policySnapshot() db.RuntimePolicy {
 	return pol
 }
 
-func (r *RiskEvaluator) matchIndicators(targets []string) string {
+func (r *RiskEvaluator) matchIndicators(targets []string) (string, []string) {
 	r.mu.RLock()
 	set, fresh := r.indicatorSet, time.Since(r.indicatorsAt) < indicatorCacheTTL
 	r.mu.RUnlock()
 	if !fresh {
-		set = map[string]bool{}
+		set = map[string][]string{}
 		for _, kind := range []string{db.IndicatorDomain, db.IndicatorIPv4, db.IndicatorIPv6, db.IndicatorURL} {
-			vals, err := r.db.ActiveIndicators(kind)
+			vals, err := r.db.ActiveIndicatorsWithTags(kind)
 			if err != nil {
 				// A broken indicator lookup must not silently downgrade risk:
 				// leave the set empty and let FailClosed handle the rest.
@@ -150,7 +193,7 @@ func (r *RiskEvaluator) matchIndicators(targets []string) string {
 				continue
 			}
 			for _, v := range vals {
-				set[strings.ToLower(v)] = true
+				set[strings.ToLower(v.Value)] = v.Tags
 			}
 		}
 		r.mu.Lock()
@@ -158,11 +201,11 @@ func (r *RiskEvaluator) matchIndicators(targets []string) string {
 		r.mu.Unlock()
 	}
 	for _, t := range targets {
-		if set[strings.ToLower(t)] {
-			return t
+		if tags, ok := set[strings.ToLower(t)]; ok {
+			return t, tags
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func (r *RiskEvaluator) matchRules(cmd string) string {

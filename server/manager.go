@@ -24,6 +24,7 @@ import (
 	"github.com/Autumn-27/artex/security/audit"
 	"github.com/Autumn-27/artex/security/policy"
 	"github.com/Autumn-27/artex/security/release"
+	"github.com/Autumn-27/artex/security/secretbox"
 	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -396,6 +397,16 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	if err := pg.EnsureLLMUsageTable(); err != nil {
 		log.Printf("[llmusage] create table: %v", err)
 	}
+	// Credentials stored in settings and sec_sources are encrypted with a key that
+	// lives beside the binary, not in the database. A DB dump alone then does not
+	// reveal API keys or feed tokens.
+	secretKeyDir := filepath.Join(dir, "secrets")
+	secretBox, err := secretbox.LoadOrCreateKey(secretKeyDir)
+	if err != nil {
+		pg.Close()
+		return nil, fmt.Errorf("load secret encryption key: %w", err)
+	}
+	pg.WithSecrets(secretBox)
 	releaseKeyPath := filepath.Join(dir, "release-signing.key")
 	releaseNextKeyPath := filepath.Join(dir, "release-signing.next.key")
 	releaseKey, err := release.LoadOrCreateKey(releaseKeyPath)
@@ -488,10 +499,18 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		m.webSearchBackend = defaultWebSearchBackend
 	}
 	if v, ok, _ := pg.GetSetting(settingBraveKey); ok {
-		m.braveKey = v
+		if plain, err := pg.OpenSecret(v); err == nil {
+			m.braveKey = plain
+		} else {
+			log.Printf("[settings] decrypt brave key: %v", err)
+		}
 	}
 	if v, ok, _ := pg.GetSetting(settingTavilyKey); ok {
-		m.tavilyKey = v
+		if plain, err := pg.OpenSecret(v); err == nil {
+			m.tavilyKey = plain
+		} else {
+			log.Printf("[settings] decrypt tavily key: %v", err)
+		}
 	}
 	if v, ok, _ := pg.GetSetting(settingWebSearchProxy); ok {
 		m.webSearchProxy = v
@@ -669,7 +688,11 @@ func (m *Manager) SetWebSearch(on bool, backend string, braveKey, tavilyKey, pro
 	m.webSearchBackend = backend
 	m.mu.Unlock()
 	if braveKey != nil {
-		if err := m.pg.SetSetting(settingBraveKey, *braveKey); err != nil {
+		sealed, err := m.pg.SealSecret(*braveKey)
+		if err != nil {
+			return fmt.Errorf("encrypt brave key: %w", err)
+		}
+		if err := m.pg.SetSetting(settingBraveKey, sealed); err != nil {
 			return err
 		}
 		m.mu.Lock()
@@ -677,7 +700,11 @@ func (m *Manager) SetWebSearch(on bool, backend string, braveKey, tavilyKey, pro
 		m.mu.Unlock()
 	}
 	if tavilyKey != nil {
-		if err := m.pg.SetSetting(settingTavilyKey, *tavilyKey); err != nil {
+		sealed, err := m.pg.SealSecret(*tavilyKey)
+		if err != nil {
+			return fmt.Errorf("encrypt tavily key: %w", err)
+		}
+		if err := m.pg.SetSetting(settingTavilyKey, sealed); err != nil {
 			return err
 		}
 		m.mu.Lock()

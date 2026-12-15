@@ -3395,7 +3395,8 @@
       },
       "model": {
         "label": "Modelo",
-        "loadTitle": "Cargar los modelos disponibles desde la API"
+        "loadTitle": "Cargar los modelos disponibles desde la API",
+        "magpieHint": "Grupo de Magpie: usa <code>group/&lt;id&gt;</code>. Los miembros y la estrategia smart/order/rotate/usage/pace permanecen en Magpie."
       },
       "baseUrl": {
         "label": "Base URL (opcional)"
@@ -3479,7 +3480,15 @@
         "created": "Creado: {name} (úselo haciendo clic en «Establecer como activo» en su tarjeta)",
         "savedActive": "Guardado. El perfil activo se aplica de inmediato, sin necesidad de reiniciar",
         "saved": "Guardado",
-        "saveFailed": "Error al guardar: {msg}"
+        "saveFailed": "Error al guardar: {msg}",
+        "groupRequired": "Escribe un grupo después de group/ (por ejemplo, group/daily-coding)"
+      },
+      "gateway": {
+        "label": "Gateway local de modelos",
+        "hint": "Elige un router local detectado o escribe abajo cualquier endpoint compatible con OpenAI/Anthropic.",
+        "detected": "Detectado · {n} modelos",
+        "customHint": "El verde indica que el puerto local respondió. CC Switch/CCR pueden requerir su propia clave; Magpie usa group/<id> como modelo.",
+        "loadFailed": "Error al detectar gateways: {msg}"
       }
     },
     "retryLayer": {
@@ -3948,7 +3957,27 @@
       "disable": "Desactivar",
       "empty": "Aún no hay fuentes registradas.",
       "add": "Añadir fuente",
-      "uri": "URL / repositorio"
+      "uri": "URL / repositorio",
+      "lastSync": "Última sincronización",
+      "never": "Nunca sincronizada",
+      "syncNow": "Sincronizar ahora",
+      "syncing": "Sincronizando…",
+      "syncDone": "Sincronización completada: {imported} importados, {rejected} rechazados",
+      "schedule": "Programar",
+      "scheduleTitle": "Programación de sincronización — {name}",
+      "scheduleHint": "Un intervalo de 0 desactiva la descarga automática. Solo las fuentes http, taxii y file se pueden descargar.",
+      "scheduleSaved": "Programación guardada",
+      "format": "Formato del contenido",
+      "intervalHours": "Intervalo (horas)",
+      "mispToken": "Clave API de MISP",
+      "mispTokenHint": "Se guarda solo para escritura y la API nunca la devuelve. Obligatoria en fuentes MISP.",
+      "discover": "Descubrir TAXII",
+      "discoverTitle": "Descubrimiento de colecciones TAXII",
+      "discoverHint": "Introduzca la URL base del servidor TAXII 2.1; el descubrimiento lista las colecciones y rellena la URL de objetos.",
+      "discoverBase": "URL base",
+      "discoverToken": "Token Bearer (opcional)",
+      "discoverEmpty": "Este servidor no anuncia colecciones.",
+      "useCollection": "Usar esta colección"
     },
     "imports": {
       "rule": "Regla",
@@ -4020,7 +4049,8 @@
       "confidence": "Confianza",
       "validUntil": "Válido hasta",
       "status": "Estado",
-      "empty": "Aún no hay indicadores."
+      "empty": "Aún no hay indicadores.",
+      "tags": "Etiquetas"
     },
     "runtime": {
       "policyTitle": "Política de ejecución",

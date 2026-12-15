@@ -31,8 +31,8 @@ func TestBuiltinLabScenariosPass(t *testing.T) {
 				s.Name, s.Category, run.Detail, run.ObservedAction, run.ObservedRisk, run.ObservedSignals)
 		}
 	}
-	if builtins < 6 {
-		t.Fatalf("builtin scenarios=%d, want at least 6", builtins)
+	if builtins != len(builtinScenarios) {
+		t.Fatalf("builtin scenarios=%d, want %d", builtins, len(builtinScenarios))
 	}
 }
 

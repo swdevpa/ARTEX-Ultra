@@ -3395,7 +3395,8 @@
       },
       "model": {
         "label": "模型",
-        "loadTitle": "从 API 加载可用模型"
+        "loadTitle": "从 API 加载可用模型",
+        "magpieHint": "Magpie 路由组请填 <code>group/&lt;id&gt;</code>；成员与 smart/order/rotate/usage/pace 策略仍由 Magpie 管理。"
       },
       "baseUrl": {
         "label": "Base URL（可选）"
@@ -3479,7 +3480,15 @@
         "created": "已新建：{name}（在卡片上「设为激活」以启用）",
         "savedActive": "已保存，激活配置即时生效，无需重启",
         "saved": "已保存",
-        "saveFailed": "保存失败：{msg}"
+        "saveFailed": "保存失败：{msg}",
+        "groupRequired": "请在 group/ 后填写路由组 ID（例如 group/daily-coding）"
+      },
+      "gateway": {
+        "label": "本地模型网关",
+        "hint": "选择已探测到的本地路由，或在下方填写任意 OpenAI/Anthropic 兼容地址。",
+        "detected": "已探测 · {n} 个模型",
+        "customHint": "绿色表示本机回环端口有响应。CC Switch/CCR 可能需要各自的 Key；Magpie 的 model 填 group/<id>。",
+        "loadFailed": "网关探测失败：{msg}"
       }
     },
     "retryLayer": {
@@ -3948,7 +3957,27 @@
       "disable": "禁用",
       "empty": "尚未登记情报源。",
       "add": "添加情报源",
-      "uri": "URL / 仓库"
+      "uri": "URL / 仓库",
+      "lastSync": "最后同步",
+      "never": "从未同步",
+      "syncNow": "立即同步",
+      "syncing": "同步中…",
+      "syncDone": "同步完成：导入 {imported}，拒绝 {rejected}",
+      "schedule": "计划",
+      "scheduleTitle": "同步计划 — {name}",
+      "scheduleHint": "间隔为 0 表示关闭自动拉取；仅 http、taxii、file 源支持拉取。",
+      "scheduleSaved": "同步计划已保存",
+      "format": "内容格式",
+      "intervalHours": "间隔（小时）",
+      "mispToken": "MISP API Key",
+      "mispTokenHint": "仅写入保存，接口不会回显；MISP 源必填。",
+      "discover": "发现 TAXII",
+      "discoverTitle": "TAXII 集合发现",
+      "discoverHint": "填写 TAXII 2.1 服务器地址，发现功能会列出集合并自动填入 objects 地址。",
+      "discoverBase": "服务器地址",
+      "discoverToken": "Bearer Token（可选）",
+      "discoverEmpty": "该服务器未公布任何集合。",
+      "useCollection": "使用该集合"
     },
     "imports": {
       "rule": "规则",
@@ -4020,7 +4049,8 @@
       "confidence": "置信度",
       "validUntil": "有效期至",
       "status": "状态",
-      "empty": "暂无 IOC。"
+      "empty": "暂无 IOC。",
+      "tags": "标签"
     },
     "runtime": {
       "policyTitle": "运行策略",

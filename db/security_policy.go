@@ -251,21 +251,44 @@ WHERE tenant_id=$1 GROUP BY risk_level, decision`, DefaultTenant)
 // ActiveIndicators returns the normalized values of non-expired indicators for
 // the given type, used by the runtime matcher.
 func (d *DB) ActiveIndicators(kind string) ([]string, error) {
+	withTags, err := d.ActiveIndicatorsWithTags(kind)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(withTags))
+	for _, ind := range withTags {
+		out = append(out, ind.Value)
+	}
+	return out, nil
+}
+
+// ActiveIndicator is one live IOC plus the tags that explain it.
+type ActiveIndicator struct {
+	Value string
+	Tags  []string
+}
+
+// ActiveIndicatorsWithTags is the runtime matcher's query: same predicate as
+// ActiveIndicators, but it also returns the tags so a high-priority IOC can
+// escalate the verdict instead of merely being named.
+func (d *DB) ActiveIndicatorsWithTags(kind string) ([]ActiveIndicator, error) {
 	rows, err := d.Query(`
-SELECT value FROM sec_threat_indicators
+SELECT value, tags FROM sec_threat_indicators
 WHERE tenant_id=$1 AND type=$2 AND status='active'
   AND (valid_until IS NULL OR valid_until > now())`, DefaultTenant, kind)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []string{}
+	out := []ActiveIndicator{}
 	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
+		var ind ActiveIndicator
+		var tags []byte
+		if err := rows.Scan(&ind.Value, &tags); err != nil {
 			return nil, err
 		}
-		out = append(out, v)
+		ind.Tags = decodeStringArray(tags)
+		out = append(out, ind)
 	}
 	return out, rows.Err()
 }

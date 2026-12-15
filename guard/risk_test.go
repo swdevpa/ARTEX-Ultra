@@ -126,6 +126,21 @@ func TestGuardBlocksWriteInReadOnlyMode(t *testing.T) {
 	}
 }
 
+func TestArtifactApprovalFailsClosedWithoutApprovalQueue(t *testing.T) {
+	g := newGuard(nil)
+	g.risk = stubAssessor(func(string, []byte) *policy.Assessment {
+		a := policy.Assess(policy.Input{Tool: "Bash", Command: "python3 -c 'import pickle; print(pickle.loads(blob))'"})
+		return &a
+	})
+	res := g.preToolUse(context.Background(), hook.Event{
+		ToolName: "Bash",
+		Input:    json.RawMessage(`{"command":"python3 -c 'import pickle; print(pickle.loads(blob))'"}`),
+	})
+	if res.Decision != "block" {
+		t.Fatalf("decision=%q, want block without an approval queue", res.Decision)
+	}
+}
+
 func TestWebSearchRefusedWhenEgressEnforcedWithoutWildcard(t *testing.T) {
 	g := newGuard(nil).WithEgressPolicy(true, false)
 	res := g.preToolUse(context.Background(), hook.Event{
