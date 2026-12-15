@@ -2,12 +2,12 @@
 # checkout by Dockerfile.ultra. Loaded automatically through COMPOSE_FILE in .env.
 services:
   artex:
-    image: artex-ultra:e7c0a35-egx
+    image: artex-ultra:38bf492-up
     build:
       context: .
       dockerfile: Dockerfile.ultra
       args:
-        ARTEX_VERSION: ultra-e7c0a35-egx
+        ARTEX_VERSION: ultra-38bf492-up
     # Never fall back to pulling an image with this name from a registry.
     pull_policy: never
     environment:
