@@ -346,6 +346,15 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 			req.Header.Set(t.sessionHeaderKey, sid)
 		}
 	}
+	// Identify as this application instead of Go's generic "Go-http-client/1.1".
+	// Gateways that route or police traffic by client (OpenCode Go asks for an
+	// own user agent "rather than a generic SDK or HTTP-library name") otherwise
+	// see an anonymous HTTP library. A caller-set value is left alone.
+	if req.Header.Get("User-Agent") == "" {
+		if ua := llmUserAgent(); ua != "" {
+			req.Header.Set("User-Agent", ua)
+		}
+	}
 	// When LLM recording is on, the Recorder puts a Capture on the context so the
 	// raw wire bodies can be persisted. This is the only layer that still sees
 	// them: norma builds the request body internally and decodes the SSE response
@@ -396,6 +405,21 @@ func requestBodySnapshot(req *http.Request) string {
 		return ""
 	}
 	return string(b)
+}
+
+// defaultLLMUserAgent is sent on every model request unless ARTEX_LLM_USER_AGENT
+// overrides it. Setting that variable to "-" restores Go's default.
+const defaultLLMUserAgent = "artex-ultra/1.0"
+
+func llmUserAgent() string {
+	switch v := strings.TrimSpace(os.Getenv("ARTEX_LLM_USER_AGENT")); v {
+	case "":
+		return defaultLLMUserAgent
+	case "-":
+		return ""
+	default:
+		return v
+	}
 }
 
 func quotaAwareHTTPClient(proxy, sessionHeaderKey string) (*http.Client, error) {
