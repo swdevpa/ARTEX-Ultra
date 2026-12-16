@@ -191,7 +191,14 @@ func (s *sink) applyTargetPolicy(f *mproxy.Flow) bool {
 		f.Request.Header = http.Header{}
 	}
 	if p := s.t.target.Load(); p != nil && p.prog != nil {
-		if ok, reason := p.prog.PathAllowed(host, f.Request.URL.Path); !ok {
+		ok, reason := p.prog.PathAllowed(host, f.Request.URL.Path)
+		if out, why := p.prog.OutOfScopeHost(host); out {
+			// Panel-side clients (browser, http tools) reach the recording
+			// proxy without a task egress proxy in front: a host the programme
+			// excludes is refused here as well.
+			ok, reason = false, why
+		}
+		if !ok {
 			body, _ := json.Marshal(map[string]string{
 				"error":  "ARTEX programme policy refused this request before it was sent; the target never saw it. Do not retry or work around it: it is out of the programme's scope.",
 				"reason": reason,

@@ -439,6 +439,18 @@ func (p *Profile) InScopeHost(host string) bool {
 	return false
 }
 
+// OutOfScopeHost reports whether an out-of-scope entry without a path names
+// host. Such a host is never contacted, whoever asks.
+func (p *Profile) OutOfScopeHost(host string) (bool, string) {
+	h := normHost(host)
+	for _, e := range p.out {
+		if e.path == nil && e.matchHost(h) {
+			return true, "out of scope: " + e.raw
+		}
+	}
+	return false, ""
+}
+
 // PathAllowed decides one request path on host. A path is refused when an
 // out-of-scope entry with a path matches it, or when every in-scope entry for
 // the host restricts paths and none matches. reason names the deciding entry.

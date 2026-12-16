@@ -12,7 +12,7 @@ import (
 const testProfile = `
 name: t
 in_scope: ["*.pwn.example.rocks", "www.example.com", "https://shop.example.net/api/*"]
-out_scope: ["https://www.example.com/hubfs/*"]
+out_scope: ["https://www.example.com/hubfs/*", "posthog.example.com"]
 headers: ["X-Researcher: alice"]
 user_agent_suffix: " alice-bb"
 rate: "600/min"
@@ -63,6 +63,7 @@ func TestProgramProfileRefusesOutOfScopePaths(t *testing.T) {
 		"https://www.example.com/hubfs/a.png",
 		"https://www.example.com/blog/../HUBFS/a",
 		"https://shop.example.net/admin",
+		"https://posthog.example.com/e/",
 	} {
 		f := flow(t, raw, "")
 		s.Request(f)
