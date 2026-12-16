@@ -387,6 +387,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV7(); err != nil {
 		return fmt.Errorf("seed intercept rules v7: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV8(); err != nil {
+		return fmt.Errorf("seed intercept rules v8: %w", err)
+	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
 	}
@@ -459,6 +462,18 @@ ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
 	}
 	return nil
 }
+
+// criticalPathDeletePattern refuses rm on / or a critical system directory
+// (/etc, /usr …, or a path below one). The words between rm and the path stop
+// at a command separator, so the rule never reaches into the next command of a
+// line (rules see a decoded line whose commands are joined by "; "), and the
+// directory must end there or continue with "/": rm -f /workspace/x is not
+// /var or /, and rm -f a.txt; curl x /shop is not rm on /.
+const criticalPathDeletePattern = `\brm\b[^"'\n;&|]{0,60}["'\s](?:/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)(?:[/\s"';&|)]|$)`
+
+// oldCriticalPathDeletePattern is the v1 seed text, which crossed command
+// separators and matched every absolute path through its "/" alternative.
+const oldCriticalPathDeletePattern = `\brm\b[^"'\n]{0,60}["'\s](/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)`
 
 // recursiveForceDeletePattern is the v1 rule's recursive-force-delete pattern.
 // The short flags are destructive whether they are combined (-rf, -fr) or
@@ -579,7 +594,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			name:     "[built-in] Delete critical system directories",
 			target:   "tool_input",
 			typ:      "regex",
-			pattern:  `\brm\b[^"'\n]{0,60}["'\s](/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)`,
+			pattern:  criticalPathDeletePattern,
 			action:   "deny",
 			message:  "Deleting critical system paths is forbidden",
 			priority: 100,
@@ -962,6 +977,20 @@ func (d *DB) seedDefaultInterceptRulesV4() error {
 		}
 	}
 	return d.SetSetting("intercept_default_rules_v4", "done")
+}
+
+// seedDefaultInterceptRulesV8 rewrites the critical-path delete rule of an
+// older install (see criticalPathDeletePattern). As in v4, a row whose pattern
+// no longer equals the old seed was edited by the operator and is left alone.
+func (d *DB) seedDefaultInterceptRulesV8() error {
+	if v, _, _ := d.GetSetting("intercept_default_rules_v8"); v == "done" {
+		return nil
+	}
+	if _, err := d.Exec(`UPDATE intercept_rules SET pattern=$1 WHERE name=$2 AND pattern=$3`,
+		criticalPathDeletePattern, "[built-in] Delete critical system directories", oldCriticalPathDeletePattern); err != nil {
+		return fmt.Errorf("rule %q: %w", "[built-in] Delete critical system directories", err)
+	}
+	return d.SetSetting("intercept_default_rules_v8", "done")
 }
 
 // seedDefaultInterceptRulesV5 adds the pipe-into-a-shell approval rule. It is an

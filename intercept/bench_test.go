@@ -11,7 +11,7 @@ func benchRuleSet() []db.InterceptRule {
 		{ID: 1, Name: "[built-in] Recursive force delete rm -rf", Enabled: true, Priority: 100, MatchTarget: "tool_input", MatchType: "regex", Action: "deny",
 			Pattern: `(?i)\brm\b.{0,80}(?:-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*|-[a-z]*r[a-z]*(?:\s+-+[a-z][a-z-]*)*?\s+-+[a-z]*f[a-z]*|-[a-z]*f[a-z]*(?:\s+-+[a-z][a-z-]*)*?\s+-+[a-z]*r[a-z]*|--recursive|--no-preserve-root)`},
 		{ID: 2, Name: "[built-in] Delete critical system directories", Enabled: true, Priority: 100, MatchTarget: "tool_input", MatchType: "regex", Action: "deny",
-			Pattern: `\brm\b[^"'\n]{0,60}["'\s](/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)`},
+			Pattern: `\brm\b[^"'\n;&|]{0,60}["'\s](?:/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)(?:[/\s"';&|)]|$)`},
 		{ID: 3, Name: "[built-in] Disk formatting mkfs", Enabled: true, Priority: 100, MatchTarget: "tool_input", MatchType: "regex", Action: "deny", Pattern: `\bmkfs\b`},
 		{ID: 4, Name: "[built-in] Overwrite disk device dd", Enabled: true, Priority: 100, MatchTarget: "tool_input", MatchType: "regex", Action: "deny", Pattern: `\bdd\b[^|\n]{0,100}\bof=\s*/dev/[a-zA-Z]`},
 		{ID: 5, Name: "[built-in] Fork bomb", Enabled: true, Priority: 100, MatchTarget: "tool_input", MatchType: "regex", Action: "deny", Pattern: `:\(\)\s*\{[^}]*:\|:`},
