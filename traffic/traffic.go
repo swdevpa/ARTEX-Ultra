@@ -242,6 +242,9 @@ const TrafficGetDescription = "Fetch the raw request/response of one captured tr
 
 // Traffic runs the recording proxy and owns the file tree + index.
 type Traffic struct {
+	// target holds the programme rules stamped on every request to a target
+	// host: mandatory headers and a requests-per-second ceiling. Nil = none.
+	target             atomic.Pointer[targetPolicy]
 	dir                string
 	addr               string
 	db                 *sql.DB
@@ -372,6 +375,10 @@ func Open(dir, addr string) (*Traffic, error) {
 	if err := t.initIndex(); err != nil {
 		db.Close()
 		return nil, err
+	}
+	if err := t.applyTargetPolicyFromEnv(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("target policy: %w", err)
 	}
 	if t.fts {
 		t.ftsq = newFTSQueue(t)
@@ -794,6 +801,14 @@ func (t *Traffic) maybePassthrough(f *mproxy.Flow, err error) {
 		return
 	}
 	if t.tunneling(host) {
+		return
+	}
+	// A passthrough tunnel is opaque: the proxy could neither stamp the mandatory
+	// headers nor count the requests. For a host under target policy that would
+	// silently break the programme's rules, so it stays intercepted and the
+	// request keeps failing visibly instead.
+	if t.target.Load().applies(host) {
+		slog.Warn("[traffic] MITM failed, but the host is under target policy, so it is NOT switched to passthrough", "host", host, "err", err)
 		return
 	}
 	until := time.Now().Add(passthroughTTL)
