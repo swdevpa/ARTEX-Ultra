@@ -556,6 +556,20 @@ func callWordOf(w *syntax.Word) callWord {
 	return callWord{Value: val, Literal: true, AssignLike: assignLike}
 }
 
+// bracketClosed reports whether rest holds an unescaped ']', which would close
+// a glob bracket expression opened just before it.
+func bracketClosed(rest string) bool {
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case '\\':
+			i++
+		case ']':
+			return true
+		}
+	}
+	return false
+}
+
 func unescapeBareLit(s string) (string, bool) {
 	var sb strings.Builder
 	sb.Grow(len(s))
@@ -575,8 +589,14 @@ func unescapeBareLit(s string) (string, bool) {
 			continue
 		}
 		switch c {
-		case '*', '?', '[', ']', '~':
+		case '*', '?', '~':
 			return "", false
+		case '[':
+			// A bracket expression needs a closing ']' later in the same
+			// word; an unmatched '[' (the test command "[") is literal.
+			if bracketClosed(s[i+1:]) {
+				return "", false
+			}
 		case '{':
 			hasOpenBrace = true
 		case '}':

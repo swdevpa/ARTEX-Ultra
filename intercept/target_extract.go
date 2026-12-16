@@ -226,6 +226,10 @@ var (
 	// The rest is consumed so that what a path or a query contains is not read
 	// as a target.
 	reURL = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.\-]*://)([^\s/?#"'<>` + "`" + `]*)[^\s"'<>` + "`" + `]*`)
+	// The URL value of an Origin or Referer request header ("Origin: https://x",
+	// {'Referer': 'https://x'}): group 1 is the URL. The header name stands
+	// alone, so Access-Control-Allow-Origin is not read as one.
+	reHeaderOriginURL = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_\-])(?:origin|referr?er)["']?[ \t]*:[ \t]*["']?([a-z][a-z0-9+.\-]*://[^\s"'<>\\` + "`" + `]*)`)
 	// An Android intent URI written without "//" (intent:#Intent;...;end).
 	reIntentNoSlash = regexp.MustCompile(`(?i)\bintent:#intent;[^\s"'<>` + "`" + `]*`)
 	// [IPv6] and [IPv6]:port.
@@ -324,6 +328,13 @@ func (l *targetList) scanWithDepth(s string, depth int) {
 		})
 	}
 	if canURL {
+		// An Origin or Referer header value names the page a request claims to
+		// come from, not where it goes: a CORS or referer check writes a foreign
+		// origin on purpose. The connection is still made to the request URL,
+		// and the egress proxy enforces scope on it.
+		for _, m := range reHeaderOriginURL.FindAllSubmatchIndex(b, -1) {
+			blank(m[2], m[3])
+		}
 		each(reURL, func(m []int) bool {
 			scheme, found := string(b[m[2]:m[3]]), false
 			if strings.EqualFold(scheme, "intent://") {
