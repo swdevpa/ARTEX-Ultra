@@ -65,6 +65,10 @@ type File struct {
 	UserAgentSuffix string   `yaml:"user_agent_suffix"`
 	Rate            string   `yaml:"rate"`
 	ForbidTools     []string `yaml:"forbid_tools"`
+	// SOCKS says whether task proxies serve SOCKS5 (raw TCP: nmap, database
+	// clients). Default on: the egress scope applies to it, but the HTTP
+	// rules (headers, rate, paths) cannot. false turns it off.
+	SOCKS *bool `yaml:"socks"`
 }
 
 // hostKind is how a host pattern matches.
@@ -135,6 +139,8 @@ type Profile struct {
 	UserAgentSuffix string
 	Rate            Rate
 	ForbidTools     []string
+	// NoSOCKS is socks: false.
+	NoSOCKS bool
 }
 
 // Parse compiles a profile. Every problem is an error: a profile that does not
@@ -146,7 +152,8 @@ func Parse(data []byte) (*Profile, error) {
 	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("parse profile: %w", err)
 	}
-	p := &Profile{Name: strings.TrimSpace(f.Name), UserAgent: f.UserAgent, UserAgentSuffix: f.UserAgentSuffix}
+	p := &Profile{Name: strings.TrimSpace(f.Name), UserAgent: f.UserAgent, UserAgentSuffix: f.UserAgentSuffix,
+		NoSOCKS: f.SOCKS != nil && !*f.SOCKS}
 	if len(f.InScope) == 0 {
 		return nil, errors.New("profile has no in_scope entries")
 	}

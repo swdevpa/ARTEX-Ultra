@@ -17,7 +17,7 @@ func TestDockerCaptureStrictProxyEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxies, _, _ := f.snapshot()
-	if len(proxies) != 1 || !slices.Contains(proxies[0], EnvProgramStrict+"=1") || envValue(proxies[0], "ARTEX_SCOPE_DOMAINS") != "=www.example.com" {
+	if len(proxies) != 1 || !slices.Contains(proxies[0], EnvProgramStrict+"=1") || hasEnv(proxies[0], EnvProgramNoSOCKS) || envValue(proxies[0], "ARTEX_SCOPE_DOMAINS") != "=www.example.com" {
 		t.Fatalf("proxy env = %v, want strict mode and the exact scope", proxies)
 	}
 	if _, err := b.ensureTaskCapture(ctx, "t1", []string{"=www.example.com"}, nil, nil, &captureRequest{on: true, token: "tok"}); err != nil {
@@ -25,6 +25,12 @@ func TestDockerCaptureStrictProxyEnv(t *testing.T) {
 	}
 	if proxies, _, _ = f.snapshot(); len(proxies) != 2 || hasEnv(proxies[1], EnvProgramStrict) {
 		t.Fatalf("leaving strict mode: proxies = %v, want a recreated non-strict proxy", proxies)
+	}
+	if _, err := b.ensureTaskCapture(ctx, "t1", []string{"=www.example.com"}, nil, nil, &captureRequest{on: true, token: "tok", strict: true, noSOCKS: true}); err != nil {
+		t.Fatal(err)
+	}
+	if proxies, _, _ = f.snapshot(); len(proxies) != 3 || !slices.Contains(proxies[2], EnvProgramNoSOCKS+"=1") {
+		t.Fatalf("socks: false: proxies = %v, want SOCKS turned off", proxies)
 	}
 }
 

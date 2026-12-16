@@ -275,16 +275,22 @@ func taskSandboxRunInfoChecked(pg *db.DB, dataDir, taskID string) (agent.Sandbox
 	}
 	// Read both actions in one query so a concurrent edit cannot split the
 	// task's allow and block decisions across two different snapshots.
+	// An operator's explicit allow rules (callback hosts, a CDN the target
+	// needs) are kept apart: a programme profile narrows the target scope,
+	// not the infrastructure the operator chose to allow.
+	var allowDoms, allowCIDRs []string
 	if block, allow, err := pg.Assets().TaskInterceptRulesSplit(tid); err == nil {
 		for _, r := range allow {
 			if !r.Enabled {
 				continue
 			}
 			switch r.Kind {
-			case "exact_domain", "domain_suffix":
-				addDom(r.Pattern)
+			case "exact_domain":
+				allowDoms = append(allowDoms, sandbox.ScopeExactPrefix+strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.Pattern)), "."))
+			case "domain_suffix":
+				allowDoms = append(allowDoms, r.Pattern)
 			case "cidr", "exact_ip":
-				addCIDR(r.Pattern)
+				allowCIDRs = append(allowCIDRs, r.Pattern)
 			}
 		}
 		for _, r := range block {
@@ -304,14 +310,24 @@ func taskSandboxRunInfoChecked(pg *db.DB, dataDir, taskID string) (agent.Sandbox
 		log.Printf("[sandbox] task %s: read global block rules: %v", taskID, err)
 		errs = append(errs, fmt.Errorf("asset_intercept_rules: %w", err))
 	}
-	// A programme profile narrows the approved scope to the programme's own:
-	// exact hosts stay exact, "*.host" covers subdomains only, out-of-scope
-	// hosts are blocked (program/program.go). A profile that failed to load
-	// stopped startup, so reading it here cannot fail open.
-	if prof, err := program.Active(); err != nil {
-		errs = append(errs, fmt.Errorf("programme profile: %w", err))
+	// A programme profile narrows the approved target scope to the
+	// programme's own: exact hosts stay exact, "*.host" covers subdomains
+	// only, out-of-scope hosts are blocked (program/program.go) and win over
+	// every allow, the operator's explicit allow rules included. A profile
+	// that failed to load stopped startup, so this cannot fail open.
+	prof, profErr := program.Active()
+	if profErr != nil {
+		errs = append(errs, fmt.Errorf("programme profile: %w", profErr))
 	} else if prof != nil {
 		info.ScopeDomains, info.ScopeCIDRs = prof.IntersectScope(info.ScopeDomains, info.ScopeCIDRs)
+		seenDom = map[string]bool{}
+		for _, d := range info.ScopeDomains {
+			seenDom[d] = true
+		}
+		seenCIDR = map[string]bool{}
+		for _, c := range info.ScopeCIDRs {
+			seenCIDR[c] = true
+		}
 		for _, r := range prof.DenyRules() {
 			key := r.Kind + "\x00" + r.Pattern
 			if !seenDeny[key] {
@@ -319,6 +335,23 @@ func taskSandboxRunInfoChecked(pg *db.DB, dataDir, taskID string) (agent.Sandbox
 				info.DenyRules = append(info.DenyRules, sandbox.DenyRule{Kind: r.Kind, Pattern: r.Pattern})
 			}
 		}
+	}
+	for _, d := range allowDoms {
+		if exact, ok := strings.CutPrefix(d, sandbox.ScopeExactPrefix); ok {
+			if exact != "" && !seenDom[d] {
+				seenDom[d] = true
+				if prof != nil {
+					info.ScopeDomains = append(info.ScopeDomains, d)
+				} else {
+					addDom(exact) // without a profile an exact rule keeps its old (suffix) meaning
+				}
+			}
+			continue
+		}
+		addDom(d)
+	}
+	for _, c := range allowCIDRs {
+		addCIDR(c)
 	}
 	if len(errs) != 0 {
 		// The initial caller can use this value without consulting the error.

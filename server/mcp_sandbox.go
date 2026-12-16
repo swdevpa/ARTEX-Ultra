@@ -11,7 +11,6 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/program"
 	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
@@ -134,12 +133,6 @@ func (c *taskMCPClient) request(ctx context.Context, req sandbox.MCPRequest) (sa
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return sandbox.MCPResponse{}, err
-	}
-	// An MCP request carries no capture state, so the task proxy it may
-	// create would be unchained: under a programme profile a sandboxed MCP
-	// server could reach targets without the recording proxy's rules.
-	if prof := program.MustActive(); prof != nil {
-		return sandbox.MCPResponse{}, fmt.Errorf("sandboxed MCP server %q is disabled while programme profile %q is active: its traffic would bypass the programme's header, rate and path rules", c.name, prof.Name)
 	}
 	req.Server, req.TimeoutMS = c.name, c.timeout
 	req.ScopeDomains, req.ScopeCIDRs, req.DenyRules = info.ScopeDomains, info.ScopeCIDRs, info.DenyRules

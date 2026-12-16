@@ -87,9 +87,10 @@ type DockerConfig struct {
 
 // captureRequest is the capture state one exec request asks for.
 type captureRequest struct {
-	on     bool
-	token  string // ExecCapture.Token
-	strict bool   // ExecCapture.Strict
+	on      bool
+	token   string // ExecCapture.Token
+	strict  bool   // ExecCapture.Strict
+	noSOCKS bool   // ExecCapture.NoSOCKS
 }
 
 // labelCaptureCA marks a worker created with the capture CA mount.
@@ -121,6 +122,7 @@ type taskContainers struct {
 	capture          bool
 	captureToken     string
 	captureStrict    bool
+	captureNoSOCKS   bool
 	workerCapture    bool
 	workerExtraHosts string
 	workerRecovered  bool
@@ -1296,6 +1298,7 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 		tc.capture = capture.on && b.cfg.CaptureUpstream != ""
 		tc.captureToken = capture.token
 		tc.captureStrict = capture.strict
+		tc.captureNoSOCKS = capture.noSOCKS
 	}
 	// Capture off keeps the fingerprint of before, so the proxy of a task
 	// that never turns capture on is not recreated. A new capture token (the
@@ -1306,6 +1309,9 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 		sh += "|capture=" + b.cfg.CaptureUpstream + "|" + b.cfg.CaptureNet + "|" + tc.captureToken
 		if tc.captureStrict {
 			sh += "|strict"
+		}
+		if tc.captureNoSOCKS {
+			sh += "|nosocks"
 		}
 	}
 	// A worker without the capture CA mount (created before the runner had a
@@ -1411,6 +1417,9 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 				fmt.Sprintf("ARTEX_CAPTURE_DIRECT_PORT=%d", DefaultCaptureDirectPort))
 			if tc.captureStrict {
 				proxyEnv = append(proxyEnv, EnvProgramStrict+"=1")
+			}
+			if tc.captureNoSOCKS {
+				proxyEnv = append(proxyEnv, EnvProgramNoSOCKS+"=1")
 			}
 		}
 		proxySpec := map[string]any{
@@ -1661,6 +1670,7 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 	if capture {
 		state.token = req.Capture.Token
 		state.strict = req.Capture.Strict
+		state.noSOCKS = req.Capture.NoSOCKS
 	}
 	tc, err := b.ensureTaskCapture(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs, req.DenyRules, state)
 	if err != nil {

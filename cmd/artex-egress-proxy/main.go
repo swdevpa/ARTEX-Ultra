@@ -122,10 +122,12 @@ func main() {
 	httpAddr := fmt.Sprintf(":%d", httpPort)
 	socksAddr := fmt.Sprintf(":%d", socksPort)
 	if strict {
-		// SOCKS5 is never chained to the recording proxy: in strict mode the
-		// programme rules could not apply to it, so it is not served.
+		log.Printf("[egress-proxy] task=%s strict programme mode: direct leg on the capture network only", taskID)
+	}
+	if strings.TrimSpace(os.Getenv(sandbox.EnvProgramNoSOCKS)) == "1" {
+		// The programme profile turned SOCKS5 off (socks: false).
 		socksAddr = ""
-		log.Printf("[egress-proxy] task=%s strict programme mode: SOCKS5 off, direct leg on the capture network only", taskID)
+		log.Printf("[egress-proxy] task=%s SOCKS5 off by programme profile", taskID)
 	}
 	log.Printf("[egress-proxy] task=%s http=%s socks5=%s domains=%d cidrs=%d never=%d deny=%d adb=%d adb_serial=%t", taskID, httpAddr, socksAddr, len(domains), len(cidrs), len(policy.Never), len(deny), len(policy.ADBEndpoints), policy.ADBSerial != "")
 	if err := proxy.ListenAndServe(ctx, httpAddr, socksAddr); err != nil {

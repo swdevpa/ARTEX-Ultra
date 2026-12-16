@@ -130,3 +130,12 @@ func TestParseRejectsMistakes(t *testing.T) {
 		}
 	}
 }
+
+func TestSOCKSDefaultOn(t *testing.T) {
+	if p := mustParse(t, "in_scope: [a.com]\n"); p.NoSOCKS {
+		t.Fatal("SOCKS must stay on by default")
+	}
+	if p := mustParse(t, "in_scope: [a.com]\nsocks: false\n"); !p.NoSOCKS {
+		t.Fatal("socks: false ignored")
+	}
+}

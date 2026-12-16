@@ -204,6 +204,7 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 			return sandbox.ExecResponse{}, fmt.Errorf("programme profile %q is active but traffic capture is unavailable (recording proxy CA or token missing); refusing to run the command unrecorded", prof.Name)
 		}
 		req.Capture.Strict = true
+		req.Capture.NoSOCKS = prof.NoSOCKS
 	}
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
 	if err == nil {
