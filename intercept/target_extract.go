@@ -181,6 +181,26 @@ func (l *targetList) add(t Target) {
 	l.targets = append(l.targets, t)
 }
 
+// reservedNonResolvingName reports a domain under the .example or .invalid
+// top-level domain (RFC 2606, RFC 6761). Neither is ever delegated, so such a
+// name resolves nowhere and no connection to it can be made; a CORS or
+// redirect probe writes one as a foreign origin on purpose
+// (https://target.evil.example). Asking for it only blocks the call. Other
+// reserved names are kept: example.com resolves, and .test may be mapped
+// locally.
+func reservedNonResolvingName(t Target) bool {
+	if t.Kind != TargetDomain {
+		return false
+	}
+	h := strings.TrimSuffix(strings.ToLower(t.Host), ".")
+	for _, tld := range []string{"example", "invalid"} {
+		if h == tld || strings.HasSuffix(h, "."+tld) {
+			return true
+		}
+	}
+	return false
+}
+
 // scanStrings reads every string of a JSON input, in document order. It walks
 // the tokens instead of decoding into a map, so both values of a duplicated key
 // are read: the gate cannot know which one the tool behind the call keeps.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/program"
 )
 
 // Block codes of the gate decision. Like the codes of a target request they
@@ -147,6 +148,18 @@ func (i *Interceptor) CheckTargets(ctx context.Context, scope TargetScope, toolN
 		}
 	}
 	declared := extractDeclared(toolName, input)
+	if program.MustActive() != nil {
+		// Under a programme profile a name under .example or .invalid is never
+		// in scope and resolves nowhere: a CORS or redirect probe writes one as
+		// a foreign origin. It is not asked for, so it cannot block the call.
+		kept := declared.targets[:0:0]
+		for _, t := range declared.targets {
+			if !reservedNonResolvingName(t) {
+				kept = append(kept, t)
+			}
+		}
+		declared.targets = kept
+	}
 	if len(declared.targets) == 0 {
 		return nil, TargetResult{}
 	}
