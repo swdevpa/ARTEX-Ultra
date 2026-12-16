@@ -343,7 +343,8 @@ func (p *EgressProxy) ServeSOCKS5(ctx context.Context, ln net.Listener) error {
 func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(15 * time.Second))
-	br := bufio.NewReader(c)
+	// Large enough to peek at a whole TLS ClientHello record (programme mode).
+	br := bufio.NewReaderSize(c, socksPeekBuffer)
 
 	// 1) Greeting: VER, NMETHODS, METHODS...
 	ver, err := br.ReadByte()
@@ -447,12 +448,12 @@ func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 
 	_ = c.SetDeadline(time.Time{})
 	_, _ = c.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
-	if program && clientSpeaksHTTPOrTLS(c, br) {
+	if program && clientSpeaksHTTP(c, br) {
 		// The target answered (the reply above keeps a port scan's
-		// open/closed result true); the client speaks HTTP or TLS, so the
-		// stream goes through the recording proxy instead, which applies the
-		// programme's headers and paths and dials the target again through
-		// this proxy's direct leg.
+		// open/closed result true); the client speaks HTTP, in clear or in
+		// TLS announced by ALPN, so the stream goes through the recording
+		// proxy instead, which applies the programme's headers and paths and
+		// dials the target again through this proxy's direct leg.
 		up.Close()
 		cup, err := p.Capture.connect(ctx, net.JoinHostPort(host, strconv.Itoa(port)))
 		if err != nil {
@@ -473,21 +474,132 @@ func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 // SSH or SMTP sends nothing until the server's banner).
 const socksSniffWait = 300 * time.Millisecond
 
-// clientSpeaksHTTPOrTLS peeks at the client's first bytes: a TLS handshake
-// record or an HTTP request line. Nothing is consumed.
-func clientSpeaksHTTPOrTLS(c net.Conn, br *bufio.Reader) bool {
+// socksPeekBuffer holds a TLS record header and the largest record.
+const socksPeekBuffer = 5 + 16384 + 64
+
+// clientSpeaksHTTP peeks at the client's first bytes and reports whether the
+// stream is HTTP: a clear-text request line, or a TLS ClientHello whose ALPN
+// offers an HTTP protocol (http/1.1, h2, http/1.0). TLS without such an offer
+// stays raw: TLS scanners (nmap ssl-*, testssl, sslscan, tlsx) then see the
+// target's own TLS, and TLS-wrapped protocols (SMTPS, IMAPS, LDAPS, MQTT, mTLS)
+// keep working. Nothing is consumed.
+func clientSpeaksHTTP(c net.Conn, br *bufio.Reader) bool {
 	_ = c.SetReadDeadline(time.Now().Add(socksSniffWait))
+	defer func() { _ = c.SetReadDeadline(time.Time{}) }()
 	head, _ := br.Peek(8)
-	_ = c.SetReadDeadline(time.Time{})
-	return looksLikeHTTPOrTLS(head)
+	if isTLSHandshake(head) {
+		if len(head) < 5 {
+			return false
+		}
+		n := 5 + int(binary.BigEndian.Uint16(head[3:5]))
+		rec, err := br.Peek(n)
+		if err != nil {
+			return false
+		}
+		alpn, ok := clientHelloALPN(rec)
+		return ok && offersHTTP(alpn)
+	}
+	return looksLikeHTTPRequest(head)
+}
+
+func isTLSHandshake(head []byte) bool {
+	return len(head) >= 2 && head[0] == 0x16 && head[1] == 0x03
+}
+
+func offersHTTP(alpn []string) bool {
+	for _, p := range alpn {
+		switch p {
+		case "http/1.1", "h2", "http/1.0":
+			return true
+		}
+	}
+	return false
+}
+
+// clientHelloALPN returns the ALPN protocols of a TLS record that holds a
+// whole ClientHello; ok is false for anything else (a ClientHello split over
+// several records included, which then counts as raw).
+func clientHelloALPN(rec []byte) (alpn []string, ok bool) {
+	if len(rec) < 5 || rec[0] != 0x16 {
+		return nil, false
+	}
+	b := rec[5:]
+	if len(b) < 4 || b[0] != 0x01 {
+		return nil, false
+	}
+	hl := int(b[1])<<16 | int(b[2])<<8 | int(b[3])
+	if 4+hl > len(b) {
+		return nil, false
+	}
+	b = b[4 : 4+hl]
+	skip := func(n int) bool {
+		if n > len(b) {
+			return false
+		}
+		b = b[n:]
+		return true
+	}
+	vec := func(lenBytes int) bool {
+		if len(b) < lenBytes {
+			return false
+		}
+		n := 0
+		for i := 0; i < lenBytes; i++ {
+			n = n<<8 | int(b[i])
+		}
+		return skip(lenBytes + n)
+	}
+	// version, random, session id, cipher suites, compression methods
+	if !skip(2+32) || !vec(1) || !vec(2) || !vec(1) {
+		return nil, false
+	}
+	if len(b) == 0 {
+		return nil, true // no extensions
+	}
+	if len(b) < 2 {
+		return nil, false
+	}
+	el := int(binary.BigEndian.Uint16(b))
+	b = b[2:]
+	if el > len(b) {
+		return nil, false
+	}
+	b = b[:el]
+	for len(b) >= 4 {
+		typ := binary.BigEndian.Uint16(b)
+		l := int(binary.BigEndian.Uint16(b[2:]))
+		if 4+l > len(b) {
+			return nil, false
+		}
+		data := b[4 : 4+l]
+		b = b[4+l:]
+		if typ != 0x0010 { // application_layer_protocol_negotiation
+			continue
+		}
+		if len(data) < 2 {
+			return nil, false
+		}
+		ll := int(binary.BigEndian.Uint16(data))
+		data = data[2:]
+		if ll > len(data) {
+			return nil, false
+		}
+		data = data[:ll]
+		for len(data) > 0 {
+			n := int(data[0])
+			if 1+n > len(data) {
+				return nil, false
+			}
+			alpn = append(alpn, string(data[1:1+n]))
+			data = data[1+n:]
+		}
+	}
+	return alpn, true
 }
 
 var httpMethodPrefixes = []string{"GET ", "POST ", "HEAD ", "PUT ", "DELETE ", "OPTIONS ", "PATCH ", "TRACE ", "CONNECT ", "PROPFIND"}
 
-func looksLikeHTTPOrTLS(head []byte) bool {
-	if len(head) >= 2 && head[0] == 0x16 && head[1] == 0x03 {
-		return true
-	}
+func looksLikeHTTPRequest(head []byte) bool {
 	s := string(head)
 	for _, m := range httpMethodPrefixes {
 		if strings.HasPrefix(s, m) || (len(s) < len(m) && len(s) >= 3 && strings.HasPrefix(m, s)) {

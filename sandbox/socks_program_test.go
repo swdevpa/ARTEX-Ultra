@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"io"
 	"net"
 	"net/http"
@@ -15,14 +16,64 @@ import (
 	"time"
 )
 
-func TestLooksLikeHTTPOrTLS(t *testing.T) {
+func TestLooksLikeHTTPRequest(t *testing.T) {
 	for in, want := range map[string]bool{
-		"GET / HTTP/1.1": true, "POST /x": true, "\x16\x03\x01\x02\x00": true, "OPTIONS": true,
+		"GET / HTTP/1.1": true, "POST /x": true, "OPTIONS": true, "\x16\x03\x01\x02\x00": false,
 		"SSH-2.0-OpenSSH": false, "\x00\x00\x00": false, "": false, "GETX": false,
 	} {
-		if got := looksLikeHTTPOrTLS([]byte(in)); got != want {
-			t.Errorf("looksLikeHTTPOrTLS(%q) = %v, want %v", in, got, want)
+		if got := looksLikeHTTPRequest([]byte(in)); got != want {
+			t.Errorf("looksLikeHTTPRequest(%q) = %v, want %v", in, got, want)
 		}
+	}
+}
+
+// clientHello returns the first bytes a real TLS client sends, with alpn.
+func clientHello(t *testing.T, alpn []string) []byte {
+	t.Helper()
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	go func() {
+		_ = tls.Client(a, &tls.Config{ServerName: "app.target.test", NextProtos: alpn, InsecureSkipVerify: true}).Handshake()
+	}()
+	_ = b.SetReadDeadline(time.Now().Add(2 * time.Second))
+	hdr := make([]byte, 5)
+	if _, err := io.ReadFull(b, hdr); err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, int(hdr[3])<<8|int(hdr[4]))
+	if _, err := io.ReadFull(b, body); err != nil {
+		t.Fatal(err)
+	}
+	return append(hdr, body...)
+}
+
+func TestClientHelloALPN(t *testing.T) {
+	for _, c := range []struct {
+		alpn []string
+		http bool
+	}{
+		{[]string{"h2", "http/1.1"}, true},
+		{[]string{"http/1.1"}, true},
+		{nil, false},
+		{[]string{"imap"}, false},
+	} {
+		rec := clientHello(t, c.alpn)
+		got, ok := clientHelloALPN(rec)
+		if !ok || strings.Join(got, ",") != strings.Join(c.alpn, ",") {
+			t.Errorf("ALPN of a hello offering %v = %v ok=%v", c.alpn, got, ok)
+		}
+		// clientSpeaksHTTP on a socket carrying the hello.
+		a, b := net.Pipe()
+		go func() { _, _ = a.Write(rec) }()
+		if got := clientSpeaksHTTP(b, bufio.NewReaderSize(b, socksPeekBuffer)); got != c.http {
+			t.Errorf("clientSpeaksHTTP(hello %v) = %v, want %v", c.alpn, got, c.http)
+		}
+		a.Close()
+		b.Close()
+	}
+	if _, ok := clientHelloALPN([]byte{0x16, 0x03, 0x01, 0x00, 0x05, 0x01, 0x00}); ok {
+		t.Error("truncated hello parsed")
 	}
 }
 
