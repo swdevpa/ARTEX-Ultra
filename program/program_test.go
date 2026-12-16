@@ -139,3 +139,32 @@ func TestSOCKSDefaultOn(t *testing.T) {
 		t.Fatal("socks: false ignored")
 	}
 }
+
+func TestPanelHostAllowed(t *testing.T) {
+	p := mustParse(t, `
+in_scope: ["www.example.com", "*.pwn.example.rocks", "203.0.113.0/24"]
+out_scope: ["status.example.com"]
+allow_hosts: ["login.example.com"]
+`)
+	for host, want := range map[string]bool{
+		"www.example.com":       true,  // in scope
+		"app.pwn.example.rocks": true,  // in scope
+		"login.example.com":     true,  // allow_hosts
+		"cdn.jsdelivr.net":      true,  // unrelated third party
+		"fonts.gstatic.com":     true,  // unrelated third party
+		"api.example.com":       false, // unlisted host of the programme's domain
+		"example.com":           false, // apex, not listed
+		"pwn.example.rocks":     false, // "*." does not cover the apex
+		"other.example.rocks":   false, // same registrable domain
+		"status.example.com":    false, // excluded
+		"203.0.113.7":           true,
+		"198.51.100.1":          false, // IP outside the ranges
+	} {
+		if got, why := p.PanelHostAllowed(host); got != want {
+			t.Errorf("PanelHostAllowed(%q) = %v (%s), want %v", host, got, why, want)
+		}
+	}
+	if _, err := Parse([]byte("in_scope: [a.com]\nallow_hosts: [\"https://a.com/x/*\"]\n")); err == nil {
+		t.Error("allow_hosts with a path accepted")
+	}
+}

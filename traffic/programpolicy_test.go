@@ -116,3 +116,43 @@ out_scope: ["posthog.example.com"]
 		t.Fatalf("CONNECT to an excluded host: ok=%v code=%d", ok, rec.Code)
 	}
 }
+
+// A free route (no task chain, no pin) may not reach an unlisted host of the
+// programme's domain; a chained route is left to its task egress policy.
+func TestProgramProfileGuardsFreePanelRoutes(t *testing.T) {
+	prof, err := program.Parse([]byte("name: t\nin_scope: [\"www.example.com\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &Traffic{closed: make(chan struct{})}
+	tr.SetProgramProfile(prof)
+	admit := func(host, peer string) int {
+		tr.conns.Store(connKey(peer), "conn-"+peer)
+		req := httptest.NewRequest(http.MethodConnect, "http://"+host+":443", nil)
+		req.URL = &url.URL{Host: host + ":443"}
+		req.Host = host + ":443"
+		req.RemoteAddr = peer
+		rec := httptest.NewRecorder()
+		if ok, _ := tr.admit(rec, req); ok {
+			return http.StatusOK
+		}
+		return rec.Code
+	}
+	if got := admit("www.example.com", "10.0.0.1:1001"); got != http.StatusOK {
+		t.Fatalf("in-scope host: %d", got)
+	}
+	if got := admit("cdn.thirdparty.net", "10.0.0.1:1002"); got != http.StatusOK {
+		t.Fatalf("third-party host: %d", got)
+	}
+	if got := admit("api.example.com", "10.0.0.1:1003"); got != http.StatusForbidden {
+		t.Fatalf("unlisted programme host: %d, want 403", got)
+	}
+	// A connection whose route is chained (decided earlier) is not checked here.
+	tr.conns.Store(connKey("10.0.0.1:1004"), "conn-chained")
+	tr.routes.Store("conn-chained", &upstreamRoute{leg: &url.URL{Host: "10.0.0.9:3129"}, chained: true})
+	req := httptest.NewRequest(http.MethodConnect, "http://api.example.com:443", nil)
+	req.URL, req.Host, req.RemoteAddr = &url.URL{Host: "api.example.com:443"}, "api.example.com:443", "10.0.0.1:1004"
+	if ok, _ := tr.admit(httptest.NewRecorder(), req); !ok {
+		t.Fatal("chained route refused; its task egress policy decides")
+	}
+}

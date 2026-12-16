@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Autumn-27/artex/program"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
 	xproxy "golang.org/x/net/proxy"
 )
@@ -179,18 +180,15 @@ func (t *Traffic) admit(w http.ResponseWriter, req *http.Request) (bool, error) 
 	// A host the programme profile excludes is refused before go-mitmproxy
 	// handles the CONNECT, which would otherwise dial the target to read its
 	// certificate: an excluded host sees no connection at all.
+	prof := (*program.Profile)(nil)
+	host := req.URL.Hostname()
+	if host == "" {
+		host = req.Host
+	}
 	if p := t.target.Load(); p != nil && p.prog != nil {
-		host := req.URL.Hostname()
-		if host == "" {
-			host = req.Host
-		}
-		if out, why := p.prog.OutOfScopeHost(host); out {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("X-Artex-Policy", "programme-scope")
-			w.WriteHeader(http.StatusForbidden)
-			body, _ := json.Marshal(map[string]string{"error": "ARTEX programme policy refused this connection; the target was not contacted. It is out of the programme's scope.", "reason": why})
-			_, _ = w.Write(body)
-			return false, errors.New("programme policy: " + why)
+		prof = p.prog
+		if out, why := prof.OutOfScopeHost(host); out {
+			return refuseProgramme(w, why)
 		}
 	}
 	key := connKey(req.RemoteAddr)
@@ -198,7 +196,22 @@ func (t *Traffic) admit(w http.ResponseWriter, req *http.Request) (bool, error) 
 	if !ok {
 		return false, errors.New("unknown client connection " + key)
 	}
-	if _, decided := t.routes.Load(id); decided {
+	// A free route (no task proxy chain, no sandbox pin) has no task egress
+	// policy behind it: the browser, or a person using the proxy. Under a
+	// programme profile its hosts are checked here (Profile.PanelHostAllowed).
+	free := func(r *upstreamRoute) error {
+		if prof == nil || r.leg != nil || r.chained {
+			return nil
+		}
+		if ok, why := prof.PanelHostAllowed(host); !ok {
+			return errors.New(why)
+		}
+		return nil
+	}
+	if r, decided := t.routes.Load(id); decided {
+		if err := free(r.(*upstreamRoute)); err != nil {
+			return refuseProgramme(w, err.Error())
+		}
 		return true, nil
 	}
 	route := &upstreamRoute{}
@@ -211,8 +224,22 @@ func (t *Traffic) admit(w http.ResponseWriter, req *http.Request) (bool, error) 
 		}
 		route = &upstreamRoute{leg: leg, chained: true, taskID: taskID}
 	}
+	if err := free(route); err != nil {
+		return refuseProgramme(w, err.Error())
+	}
 	t.routes.LoadOrStore(id, route)
 	return true, nil
+}
+
+// refuseProgramme answers a proxy request the programme policy refuses, before
+// any connection to the target is opened.
+func refuseProgramme(w http.ResponseWriter, why string) (bool, error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Artex-Policy", "programme-scope")
+	w.WriteHeader(http.StatusForbidden)
+	body, _ := json.Marshal(map[string]string{"error": "ARTEX programme policy refused this connection; the target was not contacted. It is out of the programme's scope.", "reason": why})
+	_, _ = w.Write(body)
+	return false, errors.New("programme policy: " + why)
 }
 
 // route is the upstream route of the client connection req arrived on. req is

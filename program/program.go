@@ -49,6 +49,7 @@ import (
 	"sync"
 
 	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
 	"gopkg.in/yaml.v3"
 )
 
@@ -69,6 +70,12 @@ type File struct {
 	// clients). Default on: the egress scope applies to it, but the HTTP
 	// rules (headers, rate, paths) cannot. false turns it off.
 	SOCKS *bool `yaml:"socks"`
+	// AllowHosts are hosts panel-side clients (the browser, a person using
+	// the recording proxy) may reach although they share a domain with the
+	// programme without being in scope, such as a login or asset host the
+	// in-scope site loads. They are not targets: no headers, no rate. Task
+	// sandboxes use the task's allow rules instead.
+	AllowHosts []string `yaml:"allow_hosts"`
 }
 
 // hostKind is how a host pattern matches.
@@ -141,6 +148,11 @@ type Profile struct {
 	ForbidTools     []string
 	// NoSOCKS is socks: false.
 	NoSOCKS bool
+	allow   []entry
+	// domains are the registrable domains (eTLD+1) of every host entry in
+	// in_scope and out_scope: a host under one of them that no entry lists
+	// belongs to the programme's owner but not to its scope.
+	domains map[string]bool
 }
 
 // Parse compiles a profile. Every problem is an error: a profile that does not
@@ -170,6 +182,29 @@ func Parse(data []byte) (*Profile, error) {
 			return nil, fmt.Errorf("out_scope %q: %w", raw, err)
 		}
 		p.out = append(p.out, e)
+	}
+	for _, raw := range f.AllowHosts {
+		e, err := parseEntry(raw)
+		if err != nil {
+			return nil, fmt.Errorf("allow_hosts %q: %w", raw, err)
+		}
+		if e.path != nil || e.host == nil {
+			return nil, fmt.Errorf("allow_hosts %q: only a host or *.host", raw)
+		}
+		p.allow = append(p.allow, e)
+	}
+	p.domains = map[string]bool{}
+	for _, e := range append(append([]entry{}, p.in...), p.out...) {
+		if e.host == nil {
+			continue
+		}
+		name := e.host.name
+		if e.host.kind == hostSub {
+			name = "x." + name
+		}
+		if d, err := publicsuffix.EffectiveTLDPlusOne(name); err == nil {
+			p.domains[d] = true
+		}
 	}
 	for _, raw := range f.Headers {
 		name, value, ok := strings.Cut(raw, ":")
@@ -456,6 +491,36 @@ func (p *Profile) OutOfScopeHost(host string) (bool, string) {
 		}
 	}
 	return false, ""
+}
+
+// PanelHostAllowed decides a host for a panel-side client, one whose traffic
+// does not pass a task's egress policy (the browser, a person using the
+// recording proxy). Allowed: hosts in scope, allow_hosts, and hosts of
+// unrelated third parties (CDNs, fonts, analytics a page loads), which are
+// not the programme's to rule. Refused: excluded hosts, IP addresses outside
+// the scope's ranges, and every other host under one of the programme's own
+// registrable domains, which the programme did not list and so did not put in
+// scope ("all other subdomains are out of scope").
+func (p *Profile) PanelHostAllowed(host string) (bool, string) {
+	h := normHost(host)
+	if out, why := p.OutOfScopeHost(h); out {
+		return false, why
+	}
+	if p.InScopeHost(h) {
+		return true, ""
+	}
+	for _, e := range p.allow {
+		if e.matchHost(h) {
+			return true, ""
+		}
+	}
+	if _, err := netip.ParseAddr(h); err == nil {
+		return false, "IP address outside the programme's scope: " + h
+	}
+	if d, err := publicsuffix.EffectiveTLDPlusOne(h); err == nil && p.domains[d] {
+		return false, "unlisted host of the programme's domain " + d + ": " + h
+	}
+	return true, ""
 }
 
 // PathAllowed decides one request path on host. A path is refused when an

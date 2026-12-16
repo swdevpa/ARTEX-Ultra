@@ -16,3 +16,9 @@ headers:
 user_agent_suffix: " your-username-bugbounty"   # or user_agent: "full value"
 rate: "10/s"                                    # or "45/min", "1000/h"
 forbid_tools: [nuclei, sqlmap]
+# Panel-side clients (shared browser, a person using the recording proxy) may
+# reach unrelated third parties (CDNs, fonts), but no unlisted host of the
+# programme's own domains. List the ones the in-scope site needs here; they
+# are not targets (no headers, no rate). Task sandboxes use task allow rules.
+allow_hosts: ["login.example.com"]
+# socks: false   # turn SOCKS5 off for task proxies (default on, rate-limited)
