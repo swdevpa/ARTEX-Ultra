@@ -217,7 +217,10 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string, d
 	// approval, in the target-only guard too; see intercept.MatchPersistence.
 	persist := g.interceptor != nil && intercept.IsPersistenceTool(ev.ToolName)
 	innerPersist := g.interceptor != nil && wrapped && intercept.IsPersistenceTool(innerTool)
-	if !rules && !innerRules && !gated && !persist && !innerPersist {
+	// A call against a target assessed as a likely honeypot always meets a
+	// human approval, in the target-only guard too (intercept/honeypot.go).
+	hpDec, hpHit := g.interceptor.MatchHoneypot(ev.ToolName, ev.Input)
+	if !rules && !innerRules && !gated && !persist && !innerPersist && !hpHit {
 		return hook.Result{}
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
@@ -247,6 +250,7 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string, d
 			d.consider(dec, ev.ToolName, ev.Input, true)
 		}
 	}
+	d.consider(hpDec, ev.ToolName, ev.Input, hpHit)
 	dec := d.dec
 	if dec.Action == "deny" {
 		// Note: a deny hit does not block for approval; it directly logs a denied entry (visible on the history / task interception pages).

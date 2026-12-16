@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/honeypot"
 )
 
 // companyScopeInputs accepts both the new [{kind,value}] contract and the
@@ -531,9 +532,11 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type result struct {
-		Index int    `json:"index"`
-		ID    int64  `json:"id"`
-		Type  string `json:"type"`
+		Index         int                  `json:"index"`
+		ID            int64                `json:"id"`
+		Type          string               `json:"type"`
+		Honeypot      *honeypot.Assessment `json:"honeypot,omitempty"`
+		HoneypotError string               `json:"honeypot_error,omitempty"`
 	}
 	type errEntry struct {
 		Index int    `json:"index"`
@@ -581,7 +584,17 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 		if req.TaskID > 0 {
 			_ = as.SetTaskAssetSource(req.TaskID, id, "api", "registered via the asset API", nil)
 		}
-		results = append(results, result{Index: i, ID: id, Type: a.Type})
+		entry := result{Index: i, ID: id, Type: a.Type}
+		observation := honeypot.Observation{URL: a.URL, Technologies: a.Technologies, ServiceName: a.ServiceName}
+		for _, param := range a.Params {
+			observation.Params = append(observation.Params, honeypot.NewParameter(param))
+		}
+		if hp, err := as.AssessAndRecordAssetHoneypot(id, observation); err != nil {
+			entry.HoneypotError = "asset inserted, but its honeypot assessment was not saved: " + err.Error()
+		} else {
+			entry.Honeypot = hp
+		}
+		results = append(results, entry)
 	}
 	writeJSON(w, 200, map[string]any{"results": results, "errors": errs})
 }

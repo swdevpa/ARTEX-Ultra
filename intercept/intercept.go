@@ -409,6 +409,9 @@ type Interceptor struct {
 	// dial is the base dialer of PinnedDialer: every connection it lets through
 	// is opened here. See SetBaseDialer.
 	dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// honeypots caches the hosts of assets assessed as likely honeypots
+	// (honeypot.go). Nil without a database.
+	honeypots *honeypotHosts
 }
 
 // SetUpstreamProxyCheck installs the function that reports whether an upstream
@@ -460,8 +463,12 @@ var defaultEnabledTools = []string{
 // New creates an Interceptor backed by d. The rule cache is lazy-loaded on
 // first use.
 func New(d *db.DB) *Interceptor {
-	return &Interceptor{db: d, pending: newPendingManager(),
+	i := &Interceptor{db: d, pending: newPendingManager(),
 		targets: dbTargetStore{d}, resolve: newResolveCache(systemResolver{}), dial: baseDial}
+	if d != nil {
+		i.honeypots = &honeypotHosts{load: d.HighHoneypotHosts, clock: time.Now}
+	}
+	return i
 }
 
 // Invalidate clears the in-memory rule cache and the enabled-tools cache.

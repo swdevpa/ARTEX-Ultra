@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/honeypot"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -162,6 +163,16 @@ func (t *ToolSet) triggerEnrichment(ctx context.Context, typ string, id int64, i
 	}
 }
 
+// assetHoneypotObservation is the one conversion from an asset item into the
+// honeypot detector's typed observation. Parameter values are not read.
+func assetHoneypotObservation(item assetInputItem) honeypot.Observation {
+	o := honeypot.Observation{URL: item.URL, Technologies: item.Technologies, ServiceName: item.ServiceName}
+	for _, param := range item.Params {
+		o.Params = append(o.Params, honeypot.NewParameter(param))
+	}
+	return o
+}
+
 // insertAssets is the unified insert_assets agent tool.
 func (t *ToolSet) insertAssets() actool.CoreTool {
 	return writeTool(
@@ -169,7 +180,8 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 		"Register newly discovered assets in bulk; multiple types can be mixed in one call (see the type enum).\n"+
 			"Required fields per type: root_domain→domain; ip→ip (must be IPv4/IPv6, not a hostname); subdomain→domain; app→app_name; service(HTTP)→url; service(non-HTTP)→service_name+port (at least one of ip/domain); endpoint→url+method. See each field's own description for the rest.\n"+
 			"auth/technologies/params are append-merged, not overwritten.\n"+
-			"Returns: {results:[{index,id,type}], errors:[{index,error}]}",
+			"Returns: {results:[{index,id,type,honeypot?}], errors:[{index,error}]}.\n"+
+			"honeypot is a structured honeypot-risk assessment (known deception-software fingerprints, lure paths, hidden state fields); low/medium are only recorded, high makes later tool calls against that target wait for human approval. Report technologies and service_name accurately so this works.",
 		obj(map[string]any{
 			// task_id is not exposed to the model: which task a worker belongs to is
 			// authoritatively assigned by the program via SetTaskID (see handler).
@@ -262,9 +274,11 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 			taskID := t.taskID
 
 			type result struct {
-				Index int    `json:"index"`
-				ID    int64  `json:"id"`
-				Type  string `json:"type"`
+				Index         int                  `json:"index"`
+				ID            int64                `json:"id"`
+				Type          string               `json:"type"`
+				Honeypot      *honeypot.Assessment `json:"honeypot,omitempty"`
+				HoneypotError string               `json:"honeypot_error,omitempty"`
 			}
 			type errEntry struct {
 				Index int    `json:"index"`
@@ -393,7 +407,13 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					errs = append(errs, errEntry{Index: i, Error: err.Error()})
 					continue
 				}
-				results = append(results, result{Index: i, ID: id, Type: typ})
+				entry := result{Index: i, ID: id, Type: typ}
+				if hp, err := t.as.AssessAndRecordAssetHoneypot(id, assetHoneypotObservation(item)); err != nil {
+					entry.HoneypotError = "asset registered, but its honeypot assessment was not saved: " + err.Error()
+				} else {
+					entry.Honeypot = hp
+				}
+				results = append(results, entry)
 				t.writes.Assets++
 				t.anchorOwner(id)
 				// Auto-completion is triggered only for an asset that was actually
