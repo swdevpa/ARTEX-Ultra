@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -174,7 +175,24 @@ func validCaptureTaskID(id string) bool {
 // proxy's token, the recording proxy's own choice otherwise. A capture marker
 // that does not authenticate is refused (407) instead of being served
 // unchained. Later requests of the connection keep the route.
-func (t *Traffic) admit(_ http.ResponseWriter, req *http.Request) (bool, error) {
+func (t *Traffic) admit(w http.ResponseWriter, req *http.Request) (bool, error) {
+	// A host the programme profile excludes is refused before go-mitmproxy
+	// handles the CONNECT, which would otherwise dial the target to read its
+	// certificate: an excluded host sees no connection at all.
+	if p := t.target.Load(); p != nil && p.prog != nil {
+		host := req.URL.Hostname()
+		if host == "" {
+			host = req.Host
+		}
+		if out, why := p.prog.OutOfScopeHost(host); out {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Artex-Policy", "programme-scope")
+			w.WriteHeader(http.StatusForbidden)
+			body, _ := json.Marshal(map[string]string{"error": "ARTEX programme policy refused this connection; the target was not contacted. It is out of the programme's scope.", "reason": why})
+			_, _ = w.Write(body)
+			return false, errors.New("programme policy: " + why)
+		}
+	}
 	key := connKey(req.RemoteAddr)
 	id, ok := t.conns.Load(key)
 	if !ok {

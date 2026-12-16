@@ -3,6 +3,8 @@ package traffic
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/Autumn-27/artex/program"
@@ -86,5 +88,31 @@ func TestProgramProfileHostNeverPassthrough(t *testing.T) {
 	tr.maybePassthrough(&mproxy.Flow{Request: &mproxy.Request{URL: mustURL(t, "https://app.pwn.example.rocks/")}}, errors.New("http2: stream error"))
 	if _, tunneled := tr.pass.Load("app.pwn.example.rocks"); tunneled {
 		t.Fatal("in-scope host moved to an opaque tunnel")
+	}
+}
+
+// An excluded host is refused at CONNECT, before go-mitmproxy would dial it
+// for its certificate.
+func TestProgramProfileRefusesExcludedConnect(t *testing.T) {
+	prof, err := program.Parse([]byte(testProfile + "out_scope: [\"posthog.example.com\"]\n"))
+	if err == nil {
+		t.Fatal("duplicate out_scope key accepted")
+	}
+	prof, err = program.Parse([]byte(`
+name: t
+in_scope: ["www.example.com"]
+out_scope: ["posthog.example.com"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &Traffic{closed: make(chan struct{})}
+	tr.SetProgramProfile(prof)
+	req := httptest.NewRequest(http.MethodConnect, "http://posthog.example.com:443", nil)
+	req.URL = &url.URL{Host: "posthog.example.com:443"}
+	req.Host = "posthog.example.com:443"
+	rec := httptest.NewRecorder()
+	if ok, _ := tr.admit(rec, req); ok || rec.Code != http.StatusForbidden || rec.Header().Get("X-Artex-Policy") != "programme-scope" {
+		t.Fatalf("CONNECT to an excluded host: ok=%v code=%d", ok, rec.Code)
 	}
 }
