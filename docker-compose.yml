@@ -92,6 +92,11 @@ services:
       # Noise profile for target requests: off (default) | quiet | balanced | aggressive.
       ARTEX_NOISE_PROFILE: ${ARTEX_NOISE_PROFILE:-}
       ARTEX_TARGET_USER_AGENT: ${ARTEX_TARGET_USER_AGENT:-}
+      # Programme rules the recording proxy enforces on target hosts
+      # (traffic/targetpolicy.go): mandatory headers and a requests/second ceiling.
+      ARTEX_TARGET_HOSTS: ${ARTEX_TARGET_HOSTS:-}
+      ARTEX_TARGET_HEADERS: ${ARTEX_TARGET_HEADERS:-}
+      ARTEX_TARGET_RPS: ${ARTEX_TARGET_RPS:-}
       # Opt-in shared browser with live view and operator take-over (Function -> Browser),
       # for CAPTCHAs, 2FA and interactive logins. Default off; see README.
       ARTEX_SHARED_BROWSER: ${ARTEX_SHARED_BROWSER:-}
