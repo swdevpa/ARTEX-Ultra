@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -45,5 +46,42 @@ func TestDockerStrictExecWithoutUpstreamRefused(t *testing.T) {
 	}
 	if proxies, workers, _ := f.snapshot(); len(proxies)+len(workers) != 0 {
 		t.Fatal("containers were created for a refused strict exec")
+	}
+}
+
+// An MCP call with capture state chains the task proxy as an exec does, and
+// its container trusts the recording CA; the capture token stays with the
+// proxy.
+func TestDockerMCPCaptureChainsProxyAndTrustsCA(t *testing.T) {
+	f := &captureDocker{}
+	b, _ := newCaptureBackend(t, f, "artex:8788")
+	b.cfg.MCPProfiles = map[string]MCPProfile{"fixture": {Image: "test:local", Command: "/usr/bin/python3", MemoryMiB: 512}}
+	_, _ = b.MCP(context.Background(), "t1", MCPRequest{Server: "fixture", Method: "list", TimeoutMS: 5000,
+		ScopeDomains: []string{"=www.example.com"}, Capture: &ExecCapture{Token: "secret-token", Strict: true}})
+	proxies, _, _ := f.snapshot()
+	if len(proxies) < 2 {
+		t.Fatalf("creates = %v, want the task proxy and the MCP container", proxies)
+	}
+	if !slices.Contains(proxies[0], EnvCaptureUpstream+"=artex:8788") || !slices.Contains(proxies[0], EnvProgramStrict+"=1") {
+		t.Fatalf("task proxy env = %v, want a strict chained proxy", proxies[0])
+	}
+	mcp := proxies[len(proxies)-1]
+	if envValue(mcp, "SSL_CERT_FILE") != WorkerCaptureDir+"/"+captureCAFile {
+		t.Fatalf("MCP container env = %v, want the recording CA trusted", mcp)
+	}
+	for _, kv := range mcp {
+		if strings.Contains(kv, "secret-token") {
+			t.Fatalf("capture token leaked into the MCP container: %v", mcp)
+		}
+	}
+}
+
+func TestDockerMCPStrictWithoutUpstreamRefused(t *testing.T) {
+	f := &captureDocker{}
+	b, _ := newCaptureBackend(t, f, "")
+	b.cfg.MCPProfiles = map[string]MCPProfile{"fixture": {Image: "test:local", Command: "/usr/bin/python3", MemoryMiB: 512}}
+	_, err := b.MCP(context.Background(), "t1", MCPRequest{Server: "fixture", Method: "list", TimeoutMS: 5000, Capture: &ExecCapture{Token: "tok", Strict: true}})
+	if !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("err = %v, want a refusal", err)
 	}
 }

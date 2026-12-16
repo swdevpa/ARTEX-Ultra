@@ -263,9 +263,11 @@ type paceLimiter struct {
 	sleep    func(d time.Duration, stop <-chan struct{}) bool
 }
 
-// paceHeadroom stretches the spacing by 10%: a limit of 10/s is paced at one
-// request every 110ms (about 9.1/s).
-const paceHeadroom = 1.10
+// paceHeadroom stretches the spacing by 3%: a limit of 10/s is paced at one
+// request every 103ms (about 9.7/s). Eleven requests need ten intervals, so
+// no one-second window can hold more than ten even with up to 30ms of total
+// jitter compressing those ten intervals.
+const paceHeadroom = 1.03
 
 func newPaceLimiter(rps float64) *paceLimiter {
 	return &paceLimiter{

@@ -63,6 +63,9 @@ const (
 	// proxy sends a chained connection back here, and it is checked, pinned
 	// and dialled like any other connection of the proxy.
 	DefaultCaptureDirectPort = 3129
+	// DefaultCapturePacePort is the recording side's pace service on the
+	// capture network (traffic.PacePath), on the recording proxy's host.
+	DefaultCapturePacePort = 8790
 	// CaptureMarkerUser is the Proxy-Authorization user the egress proxy sends
 	// to the recording proxy; the password is "<direct leg port>:<token>".
 	CaptureMarkerUser = "artex-capture"

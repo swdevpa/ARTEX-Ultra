@@ -181,8 +181,8 @@ func TestPaceLimiterSpacesRequestsEvenlyWithHeadroom(t *testing.T) {
 		l.wait(nil)
 	}
 	for _, d := range slept {
-		if d != 110*time.Millisecond {
-			t.Fatalf("back-to-back requests must be 110ms apart at 10/s, got %v", slept)
+		if d != 103*time.Millisecond {
+			t.Fatalf("back-to-back requests must be 103ms apart at 10/s, got %v", slept)
 		}
 	}
 
@@ -194,7 +194,7 @@ func TestPaceLimiterSpacesRequestsEvenlyWithHeadroom(t *testing.T) {
 		t.Fatalf("request after idle slept %v", slept)
 	}
 	l.wait(nil)
-	if len(slept) != 1 || slept[0] != 110*time.Millisecond {
+	if len(slept) != 1 || slept[0] != 103*time.Millisecond {
 		t.Fatalf("idle time must not be banked as burst capacity, got %v", slept)
 	}
 }

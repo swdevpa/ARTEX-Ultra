@@ -195,17 +195,12 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 		ScopeDomains: info.ScopeDomains,
 		ScopeCIDRs:   info.ScopeCIDRs,
 		DenyRules:    info.DenyRules,
-		Capture:      sandboxCapture(ex),
 	}
-	// With a programme profile nothing runs unrecorded: its HTTP rules live
-	// in the recording proxy, and strict mode closes the proxy's other exits.
-	if prof := program.MustActive(); prof != nil {
-		if req.Capture == nil {
-			return sandbox.ExecResponse{}, fmt.Errorf("programme profile %q is active but traffic capture is unavailable (recording proxy CA or token missing); refusing to run the command unrecorded", prof.Name)
-		}
-		req.Capture.Strict = true
-		req.Capture.NoSOCKS = prof.NoSOCKS
+	capture, err := sandboxCaptureState(ex)
+	if err != nil {
+		return sandbox.ExecResponse{}, err
 	}
+	req.Capture = capture
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
 	if err == nil {
 		recordSandboxProxy(info.TaskID, resp.ProxyHosts...)
@@ -216,6 +211,30 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 		ex.OnUnavailable(info.TaskID, err)
 	}
 	return resp, err
+}
+
+// SandboxCaptureState is the capture state a runner request (exec or MCP)
+// carries, from the active sandbox executor.
+func SandboxCaptureState() (*sandbox.ExecCapture, error) {
+	return sandboxCaptureState(activeSandboxExecutor.Load())
+}
+
+// sandboxCaptureState is sandboxCapture plus a programme profile: with one,
+// nothing runs unrecorded (its HTTP rules live in the recording proxy), and
+// the request asks for the strict task proxy.
+func sandboxCaptureState(ex *SandboxExecutor) (*sandbox.ExecCapture, error) {
+	var c *sandbox.ExecCapture
+	if ex != nil {
+		c = sandboxCapture(ex)
+	}
+	if prof := program.MustActive(); prof != nil {
+		if c == nil {
+			return nil, fmt.Errorf("programme profile %q is active but traffic capture is unavailable (recording proxy CA or token missing); refusing to run unrecorded", prof.Name)
+		}
+		c.Strict = true
+		c.NoSOCKS = prof.NoSOCKS
+	}
+	return c, nil
 }
 
 // sandboxCapture is the capture state of an exec request: nil while capture is

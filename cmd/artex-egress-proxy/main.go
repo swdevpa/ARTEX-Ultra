@@ -97,6 +97,15 @@ func main() {
 			log.Fatalf("[egress-proxy] %s is set without %s", sandbox.EnvCaptureUpstream, sandbox.EnvCaptureToken)
 		}
 		proxy.Capture = &sandbox.CaptureChain{Upstream: upstream, DirectPort: directPort, Token: token, TaskID: taskID}
+		if strict {
+			// Programme mode: SOCKS5 connections take a slot of the shared
+			// programme rate, and HTTP/TLS over SOCKS5 goes through the
+			// recording proxy like any other HTTP request.
+			if h, _, err := net.SplitHostPort(upstream); err == nil {
+				proxy.Capture.PaceAddr = net.JoinHostPort(h, strconv.Itoa(envInt("ARTEX_CAPTURE_PACE_PORT", sandbox.DefaultCapturePacePort)))
+			}
+			proxy.ProgramSOCKS = true
+		}
 		direct := sandbox.NewEgressProxy(policy)
 		direct.LogPrefix = "capture-"
 		directAddr := fmt.Sprintf(":%d", directPort)

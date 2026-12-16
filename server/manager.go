@@ -623,6 +623,16 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 			// pins the connection so the proxy's own dial of the target is
 			// made by the task egress policy.
 			agent.SetSandboxRecordingProxy(tr.ProxyAddr(), tr.PinUpstream)
+			// The pace service gives raw SOCKS5 connections of task proxies a
+			// slot of the programme rate (traffic/pace.go). Without a
+			// programme profile it answers at once and costs nothing.
+			if prof := program.MustActive(); prof != nil {
+				go func() {
+					if err := tr.StartPace(fmt.Sprintf(":%d", sandbox.DefaultCapturePacePort)); err != nil {
+						log.Printf("[traffic] pace service stopped: %v", err)
+					}
+				}()
+			}
 			go func() {
 				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
 				if err := tr.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {

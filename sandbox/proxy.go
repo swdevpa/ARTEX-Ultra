@@ -28,10 +28,16 @@ type EgressProxy struct {
 	Capture *CaptureChain
 	// LogPrefix is put before the protocol of every audit entry; the direct
 	// leg of a chained proxy logs "capture-https-connect" and "capture-http".
-	LogPrefix  string
-	httpServer *http.Server
-	httpLn     net.Listener
-	socksLn    net.Listener
+	LogPrefix string
+	// ProgramSOCKS applies a programme profile's rules to SOCKS5 (with
+	// Capture): every connection first takes a slot of the shared programme
+	// rate, and one that turns out to speak HTTP or TLS is re-routed through
+	// the recording proxy, where headers, User-Agent and path rules apply.
+	// Other protocols (SSH, databases, nmap probes) stay raw.
+	ProgramSOCKS bool
+	httpServer   *http.Server
+	httpLn       net.Listener
+	socksLn      net.Listener
 }
 
 // CaptureChain chains an egress proxy to the traffic recording proxy. The
@@ -54,6 +60,48 @@ type CaptureChain struct {
 	TaskID string
 	// Dial opens the connection to Upstream; nil uses a net.Dialer.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// PaceAddr is the recording side's pace service (host:port), asked for
+	// one slot of the programme rate per raw SOCKS5 connection; "" skips it.
+	PaceAddr string
+}
+
+// Pace service protocol, shared with traffic.PacePath and PaceTokenHeader
+// (this package does not import traffic).
+const (
+	capturePacePath   = "/v1/pace"
+	capturePaceHeader = "X-Artex-Capture-Token"
+)
+
+// pace waits until the programme rate admits one connection to host.
+func (c *CaptureChain) pace(ctx context.Context, host string) error {
+	if c.PaceAddr == "" {
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+c.PaceAddr+capturePacePath+"?host="+url.QueryEscape(host), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set(capturePaceHeader, c.Token)
+	tr := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		if c.Dial != nil {
+			return c.Dial(ctx, network, c.PaceAddr)
+		}
+		d := &net.Dialer{Timeout: 15 * time.Second}
+		return d.DialContext(ctx, network, c.PaceAddr)
+	}, Proxy: nil, DisableKeepAlives: true}
+	resp, err := (&http.Client{Transport: tr}).Do(req)
+	if err != nil {
+		return fmt.Errorf("programme pace service: %w", err)
+	}
+	resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNoContent, http.StatusOK:
+		return nil
+	case http.StatusForbidden:
+		return fmt.Errorf("programme policy excludes %s", host)
+	default:
+		return fmt.Errorf("programme pace service answered %s", resp.Status)
+	}
 }
 
 func (c *CaptureChain) dial(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -366,6 +414,14 @@ func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 		_, _ = c.Write([]byte{0x05, 0x02, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 		return
 	}
+	program := p.ProgramSOCKS && p.Capture != nil
+	if program {
+		if err := p.Capture.pace(ctx, host); err != nil {
+			pol.logDecision(host, port, "", p.proto("socks5"), "deny", 0)
+			_, _ = c.Write([]byte{0x05, socksReplyCode(err), 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+			return
+		}
+	}
 	up, addr, err := pol.DialPinned(ctx, host, port, p.proto("socks5"))
 	if err != nil {
 		_, _ = c.Write([]byte{0x05, socksReplyCode(err), 0x00, 0x01, 0, 0, 0, 0, 0, 0})
@@ -391,8 +447,54 @@ func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 
 	_ = c.SetDeadline(time.Time{})
 	_, _ = c.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+	if program && clientSpeaksHTTPOrTLS(c, br) {
+		// The target answered (the reply above keeps a port scan's
+		// open/closed result true); the client speaks HTTP or TLS, so the
+		// stream goes through the recording proxy instead, which applies the
+		// programme's headers and paths and dials the target again through
+		// this proxy's direct leg.
+		up.Close()
+		cup, err := p.Capture.connect(ctx, net.JoinHostPort(host, strconv.Itoa(port)))
+		if err != nil {
+			pol.logDecision(host, port, addr.String(), p.proto("socks5-capture"), EgressDecisionError, 0)
+			return
+		}
+		defer cup.Close()
+		n := relayBidirectional(c, br, cup)
+		pol.logDecision(host, port, addr.String(), p.proto("socks5-capture"), "allow", n)
+		return
+	}
 	n := relayBidirectional(c, br, up)
 	pol.logDecision(host, port, addr.String(), p.proto("socks5"), "allow", n)
+}
+
+// socksSniffWait is how long a SOCKS5 client may take to send its first bytes
+// before the stream is treated as raw (a server-speaks-first protocol such as
+// SSH or SMTP sends nothing until the server's banner).
+const socksSniffWait = 300 * time.Millisecond
+
+// clientSpeaksHTTPOrTLS peeks at the client's first bytes: a TLS handshake
+// record or an HTTP request line. Nothing is consumed.
+func clientSpeaksHTTPOrTLS(c net.Conn, br *bufio.Reader) bool {
+	_ = c.SetReadDeadline(time.Now().Add(socksSniffWait))
+	head, _ := br.Peek(8)
+	_ = c.SetReadDeadline(time.Time{})
+	return looksLikeHTTPOrTLS(head)
+}
+
+var httpMethodPrefixes = []string{"GET ", "POST ", "HEAD ", "PUT ", "DELETE ", "OPTIONS ", "PATCH ", "TRACE ", "CONNECT ", "PROPFIND"}
+
+func looksLikeHTTPOrTLS(head []byte) bool {
+	if len(head) >= 2 && head[0] == 0x16 && head[1] == 0x03 {
+		return true
+	}
+	s := string(head)
+	for _, m := range httpMethodPrefixes {
+		if strings.HasPrefix(s, m) || (len(s) < len(m) && len(s) >= 3 && strings.HasPrefix(m, s)) {
+			return true
+		}
+	}
+	return false
 }
 
 func relayBidirectional(client net.Conn, clientBuf io.Reader, upstream net.Conn) int64 {
