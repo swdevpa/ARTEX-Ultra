@@ -29,6 +29,7 @@ import (
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/notify"
+	"github.com/Autumn-27/artex/program"
 	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
@@ -1108,6 +1109,13 @@ type httpToolProxy struct {
 // through it, "" when the call is direct or goes through the recording or
 // global proxy, endpoints the gate exempts as configured.
 func (s *Server) chooseHTTPToolProxy(spec httpExec) httpToolProxy {
+	// A programme profile's rules are enforced in the recording proxy: every
+	// http tool call goes through it, whatever the tool asks for.
+	if program.MustActive() != nil {
+		if tr := s.m.Traffic(); tr != nil {
+			return httpToolProxy{url: proxyURLString(tr.ProxyAddr()), caFile: tr.CACertPath()}
+		}
+	}
 	if spec.UseRecordingProxy {
 		if tr := s.m.Traffic(); tr != nil && s.m.TrafficEnabled() {
 			return httpToolProxy{url: proxyURLString(tr.ProxyAddr()), caFile: tr.CACertPath()}

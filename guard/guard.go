@@ -220,7 +220,10 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string, d
 	// A call against a target assessed as a likely honeypot always meets a
 	// human approval, in the target-only guard too (intercept/honeypot.go).
 	hpDec, hpHit := g.interceptor.MatchHoneypot(ev.ToolName, ev.Input)
-	if !rules && !innerRules && !gated && !persist && !innerPersist && !hpHit {
+	// A tool the programme profile forbids is refused, in the target-only
+	// guard too (intercept/program.go).
+	progDec, progHit := g.interceptor.MatchProgramTools(ev.ToolName, ev.Input)
+	if !rules && !innerRules && !gated && !persist && !innerPersist && !hpHit && !progHit {
 		return hook.Result{}
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
@@ -250,6 +253,7 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string, d
 			d.consider(dec, ev.ToolName, ev.Input, true)
 		}
 	}
+	d.consider(progDec, ev.ToolName, ev.Input, progHit)
 	d.consider(hpDec, ev.ToolName, ev.Input, hpHit)
 	dec := d.dec
 	if dec.Action == "deny" {

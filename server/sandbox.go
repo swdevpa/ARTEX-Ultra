@@ -13,6 +13,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/program"
 	"github.com/Autumn-27/artex/sandbox"
 )
 
@@ -302,6 +303,22 @@ func taskSandboxRunInfoChecked(pg *db.DB, dataDir, taskID string) (agent.Sandbox
 	} else {
 		log.Printf("[sandbox] task %s: read global block rules: %v", taskID, err)
 		errs = append(errs, fmt.Errorf("asset_intercept_rules: %w", err))
+	}
+	// A programme profile narrows the approved scope to the programme's own:
+	// exact hosts stay exact, "*.host" covers subdomains only, out-of-scope
+	// hosts are blocked (program/program.go). A profile that failed to load
+	// stopped startup, so reading it here cannot fail open.
+	if prof, err := program.Active(); err != nil {
+		errs = append(errs, fmt.Errorf("programme profile: %w", err))
+	} else if prof != nil {
+		info.ScopeDomains, info.ScopeCIDRs = prof.IntersectScope(info.ScopeDomains, info.ScopeCIDRs)
+		for _, r := range prof.DenyRules() {
+			key := r.Kind + "\x00" + r.Pattern
+			if !seenDeny[key] {
+				seenDeny[key] = true
+				info.DenyRules = append(info.DenyRules, sandbox.DenyRule{Kind: r.Kind, Pattern: r.Pattern})
+			}
+		}
 	}
 	if len(errs) != 0 {
 		// The initial caller can use this value without consulting the error.

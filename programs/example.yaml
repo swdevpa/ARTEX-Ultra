@@ -1,0 +1,18 @@
+# Programme profile (see program/program.go). Copy to programs/<name>.yaml,
+# set ARTEX_PROGRAM_PROFILE=/app/programs/<name>.yaml and restart the stack.
+# Everything here narrows what a task may do; nothing widens it.
+name: example-programme
+in_scope:
+  - "*.example.com"                   # subdomains only (not example.com)
+  - "example.com"                     # the apex, exactly
+  - "https://shop.example.net/api/*"  # this host, these paths only
+  - "203.0.113.0/24"
+out_scope:
+  - "status.example.com"
+  - "*.legacy.example.com"
+  - "https://example.com/blog/*"      # refused per request with a 403
+headers:
+  - "X-Bug-Bounty: your-username"
+user_agent_suffix: " your-username-bugbounty"   # or user_agent: "full value"
+rate: "10/s"                                    # or "45/min", "1000/h"
+forbid_tools: [nuclei, sqlmap]

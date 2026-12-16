@@ -380,6 +380,10 @@ func Open(dir, addr string) (*Traffic, error) {
 		db.Close()
 		return nil, fmt.Errorf("target policy: %w", err)
 	}
+	if err := t.applyProgramProfile(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("programme profile: %w", err)
+	}
 	if t.fts {
 		t.ftsq = newFTSQueue(t)
 		t.ftsq.resume()

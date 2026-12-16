@@ -160,6 +160,12 @@ type EgressPolicy struct {
 
 	domainSet    map[string]struct{}
 	domainSetLen int
+	// exactDomains and subDomains narrow the scope beyond suffixes. A scope
+	// entry "=host" allows that host only; "~host" allows its subdomains but
+	// not host itself (a programme's "*.example.com" without the apex). A
+	// plain entry, "*.host" or ".host" stays a suffix that includes host.
+	exactDomains map[string]struct{}
+	subDomains   map[string]struct{}
 	// Reload is panel-owned. The container proxy receives an immutable policy.
 	Reload func(context.Context) (*EgressPolicy, error)
 
@@ -210,6 +216,13 @@ type DenyRule struct {
 	Pattern string `json:"pattern"`
 }
 
+// Scope entry markers (see EgressPolicy.exactDomains). Programme profiles
+// produce them; an operator's task scope only ever holds plain suffixes.
+const (
+	ScopeExactPrefix      = "="
+	ScopeSubdomainsPrefix = "~"
+)
+
 // NewEgressPolicy parses comma-separated domain suffixes and IP/CIDR entries.
 func NewEgressPolicy(taskID string, domains, cidrs []string, logger *EgressLogger) (*EgressPolicy, error) {
 	p := &EgressPolicy{
@@ -222,6 +235,24 @@ func NewEgressPolicy(taskID string, domains, cidrs []string, logger *EgressLogge
 	}
 	for _, d := range domains {
 		d = strings.ToLower(strings.TrimSpace(d))
+		if rest, ok := strings.CutPrefix(d, ScopeExactPrefix); ok {
+			if rest = strings.TrimSuffix(strings.TrimSpace(rest), "."); rest != "" {
+				if p.exactDomains == nil {
+					p.exactDomains = map[string]struct{}{}
+				}
+				p.exactDomains[rest] = struct{}{}
+			}
+			continue
+		}
+		if rest, ok := strings.CutPrefix(d, ScopeSubdomainsPrefix); ok {
+			if rest = strings.TrimSuffix(strings.TrimSpace(rest), "."); rest != "" {
+				if p.subDomains == nil {
+					p.subDomains = map[string]struct{}{}
+				}
+				p.subDomains[rest] = struct{}{}
+			}
+			continue
+		}
 		d = strings.TrimPrefix(d, "*.")
 		d = strings.TrimPrefix(d, ".")
 		d = strings.TrimSuffix(d, ".")
@@ -306,7 +337,7 @@ func parseDenyRule(r DenyRule) (parsedDenyRule, error) {
 		return parsedDenyRule{}, fmt.Errorf("deny rule %q pattern contains a NUL byte", r.Kind)
 	}
 	switch r.Kind {
-	case "exact_domain", "domain_suffix", "fuzzy_domain":
+	case "exact_domain", "domain_suffix", "fuzzy_domain", "subdomain_of":
 		pat = canonicalDenyDomain(pat, r.Kind)
 		if pat == "" {
 			return parsedDenyRule{}, fmt.Errorf("deny rule %q has an empty domain pattern", r.Kind)
@@ -396,7 +427,7 @@ func (p *EgressPolicy) SetDeny(rules []DenyRule) error {
 // dropped first.
 func canonicalDenyDomain(pattern, kind string) string {
 	d := strings.ToLower(strings.TrimSpace(pattern))
-	if kind == "domain_suffix" {
+	if kind == "domain_suffix" || kind == "subdomain_of" {
 		if rest, ok := strings.CutPrefix(d, "*."); ok {
 			d = rest
 		} else {
@@ -431,6 +462,12 @@ func (p *EgressPolicy) deniedDomain(host string) (DenyRule, bool) {
 			}
 		case "fuzzy_domain":
 			if strings.Contains(h, r.Pattern) {
+				return r, true
+			}
+		case "subdomain_of":
+			// A programme's out-of-scope "*.example.com": every subdomain,
+			// not the apex (which may be in scope on its own).
+			if strings.HasSuffix(h, "."+r.Pattern) {
 				return r, true
 			}
 		}
@@ -479,6 +516,21 @@ func (p *EgressPolicy) domainAllowed(host string) bool {
 	h := toLowerFast(strings.TrimSuffix(strings.TrimSpace(host), "."))
 	if h == "" {
 		return false
+	}
+	if _, ok := p.exactDomains[h]; ok {
+		return true
+	}
+	if len(p.subDomains) > 0 {
+		for rem := h; ; {
+			dot := strings.IndexByte(rem, '.')
+			if dot < 0 || dot+1 >= len(rem) {
+				break
+			}
+			rem = rem[dot+1:]
+			if _, ok := p.subDomains[rem]; ok {
+				return true
+			}
+		}
 	}
 	if p.domainSet != nil && len(p.Domains) == p.domainSetLen {
 		for rem := h; ; {

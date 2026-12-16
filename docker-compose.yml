@@ -97,6 +97,10 @@ services:
       ARTEX_TARGET_HOSTS: ${ARTEX_TARGET_HOSTS:-}
       ARTEX_TARGET_HEADERS: ${ARTEX_TARGET_HEADERS:-}
       ARTEX_TARGET_RPS: ${ARTEX_TARGET_RPS:-}
+      # Programme profile (program/program.go, programs/example.yaml): scope with
+      # exact hosts and paths, headers, User-Agent, rate and forbidden tools for
+      # one bug bounty programme, enforced fail-closed. Replaces ARTEX_TARGET_*.
+      ARTEX_PROGRAM_PROFILE: ${ARTEX_PROGRAM_PROFILE:-}
       # Opt-in shared browser with live view and operator take-over (Function -> Browser),
       # for CAPTCHAs, 2FA and interactive logins. Default off; see README.
       ARTEX_SHARED_BROWSER: ${ARTEX_SHARED_BROWSER:-}
@@ -126,6 +130,8 @@ services:
       # JWT signing key and secret key (jwt.key, secret.key), kept out of data/, which the file manager browses.
       # Persisting it keeps users signed in across container rebuilds.
       - ./keys:/app/keys
+      # Programme profiles, read-only (ARTEX_PROGRAM_PROFILE=/app/programs/<name>.yaml).
+      - ./programs:/app/programs:ro
       # Mount skills/ from the project root into the container (overriding the image's built-in /app/skills);
       # skill changes require no image rebuild — the container reads the host copy.
       - ./skills:/app/skills

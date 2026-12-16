@@ -27,6 +27,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/internal/vedascatalog"
+	"github.com/Autumn-27/artex/program"
 	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/artex/server"
 )
@@ -312,6 +313,19 @@ func run() int {
 	if err != nil {
 		slog.Error("[sandbox] invalid configuration", "err", err)
 		return 1
+	}
+	// A programme profile is enforced by the sandbox egress proxy and the
+	// recording proxy; without the sandbox, commands would leave the panel
+	// unchecked.
+	if prof, err := program.Active(); err != nil {
+		slog.Error("[program] invalid programme profile", "err", err)
+		return 1
+	} else if prof != nil {
+		if sandboxCfg.Mode != sandbox.ModeRequired {
+			slog.Error("[program] a programme profile needs ARTEX_SANDBOX=required", "profile", prof.Name)
+			return 1
+		}
+		slog.Info("[program] programme profile active", "name", prof.Name, "file", prof.Path)
 	}
 	var sandboxClient server.SandboxClient
 	if sandboxCfg.Mode == sandbox.ModeRequired {

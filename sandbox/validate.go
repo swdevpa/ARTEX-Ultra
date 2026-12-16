@@ -250,6 +250,17 @@ func joinedLen(entries []string) int {
 }
 
 func canonScopeDomain(d string) (string, bool) {
+	// A programme profile's exact ("=host") and subdomains-only ("~host")
+	// entries validate as the host they carry and keep their marker.
+	for _, marker := range []string{ScopeExactPrefix, ScopeSubdomainsPrefix} {
+		if rest, ok := strings.CutPrefix(d, marker); ok {
+			if strings.HasPrefix(rest, "*.") || strings.HasPrefix(rest, ScopeExactPrefix) || strings.HasPrefix(rest, ScopeSubdomainsPrefix) {
+				return d, false
+			}
+			canon, ok := canonScopeDomain(rest)
+			return marker + canon, ok
+		}
+	}
 	if len(d) == 0 || len(d) > 253 {
 		return d, false
 	}

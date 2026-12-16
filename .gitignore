@@ -80,3 +80,7 @@ benchmark-results/
 
 # ignore local docker compose override
 /docker-compose.override.yml
+
+# Programme profiles hold researcher handles; only the example is tracked.
+programs/*
+!programs/example.yaml

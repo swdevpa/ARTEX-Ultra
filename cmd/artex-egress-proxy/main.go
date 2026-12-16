@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/netip"
 	"os"
 	"os/signal"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Autumn-27/artex/sandbox"
 )
@@ -82,6 +84,10 @@ func main() {
 	// Traffic capture: the HTTP proxy hands allowed requests to the recording
 	// proxy, which sends them back through the direct leg. The direct leg is
 	// the same policy without the chain (sandbox.CaptureChain).
+	strict := strings.TrimSpace(os.Getenv(sandbox.EnvProgramStrict)) == "1"
+	if strict && strings.TrimSpace(os.Getenv(sandbox.EnvCaptureUpstream)) == "" {
+		log.Fatalf("[egress-proxy] %s is set without traffic capture; refusing to start", sandbox.EnvProgramStrict)
+	}
 	if upstream := strings.TrimSpace(os.Getenv(sandbox.EnvCaptureUpstream)); upstream != "" {
 		directPort := envInt("ARTEX_CAPTURE_DIRECT_PORT", sandbox.DefaultCaptureDirectPort)
 		// The recording proxy opens the chain only for its capture token:
@@ -94,6 +100,17 @@ func main() {
 		direct := sandbox.NewEgressProxy(policy)
 		direct.LogPrefix = "capture-"
 		directAddr := fmt.Sprintf(":%d", directPort)
+		if strict {
+			// The worker reaches this container on the task network. In strict
+			// mode the direct leg listens only on the address this container
+			// has toward the recording proxy, so the worker cannot use it to
+			// skip the recording proxy and its programme rules.
+			ip, err := localAddrToward(upstream)
+			if err != nil {
+				log.Fatalf("[egress-proxy] strict mode: cannot find the capture network address: %v", err)
+			}
+			directAddr = net.JoinHostPort(ip, strconv.Itoa(directPort))
+		}
 		go func() {
 			if err := direct.ListenAndServe(ctx, directAddr, ""); err != nil {
 				log.Fatalf("[egress-proxy] capture direct leg failed: %v", err)
@@ -104,8 +121,31 @@ func main() {
 
 	httpAddr := fmt.Sprintf(":%d", httpPort)
 	socksAddr := fmt.Sprintf(":%d", socksPort)
+	if strict {
+		// SOCKS5 is never chained to the recording proxy: in strict mode the
+		// programme rules could not apply to it, so it is not served.
+		socksAddr = ""
+		log.Printf("[egress-proxy] task=%s strict programme mode: SOCKS5 off, direct leg on the capture network only", taskID)
+	}
 	log.Printf("[egress-proxy] task=%s http=%s socks5=%s domains=%d cidrs=%d never=%d deny=%d adb=%d adb_serial=%t", taskID, httpAddr, socksAddr, len(domains), len(cidrs), len(policy.Never), len(deny), len(policy.ADBEndpoints), policy.ADBSerial != "")
 	if err := proxy.ListenAndServe(ctx, httpAddr, socksAddr); err != nil {
 		log.Fatalf("[egress-proxy] failed: %v", err)
 	}
+}
+
+// localAddrToward returns the local IP this container uses to reach addr
+// (host:port). A UDP "dial" sends nothing; it only picks the route.
+func localAddrToward(addr string) (string, error) {
+	var lastErr error
+	for i := 0; i < 20; i++ {
+		c, err := net.Dial("udp", addr)
+		if err == nil {
+			ip := c.LocalAddr().(*net.UDPAddr).IP.String()
+			c.Close()
+			return ip, nil
+		}
+		lastErr = err
+		time.Sleep(250 * time.Millisecond)
+	}
+	return "", lastErr
 }

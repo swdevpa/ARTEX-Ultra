@@ -1250,6 +1250,9 @@ func (b *KubernetesBackend) Exec(ctx context.Context, taskID string, req ExecReq
 	if err := ValidateExecRequest(&req); err != nil {
 		return ExecResponse{}, err
 	}
+	if req.Capture != nil && req.Capture.Strict {
+		return ExecResponse{}, fmt.Errorf("%w: a programme profile is active and the Kubernetes backend has no traffic capture chain; refusing to run unrecorded", ErrBadRequest)
+	}
 	req.ScopeCIDRs = b.scopeForCluster(req.ScopeCIDRs)
 	start := time.Now()
 	kt, err := b.ensureTask(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs, req.DenyRules)

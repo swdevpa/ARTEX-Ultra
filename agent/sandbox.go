@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/program"
 	"github.com/Autumn-27/artex/sandbox"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -195,6 +196,14 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 		ScopeCIDRs:   info.ScopeCIDRs,
 		DenyRules:    info.DenyRules,
 		Capture:      sandboxCapture(ex),
+	}
+	// With a programme profile nothing runs unrecorded: its HTTP rules live
+	// in the recording proxy, and strict mode closes the proxy's other exits.
+	if prof := program.MustActive(); prof != nil {
+		if req.Capture == nil {
+			return sandbox.ExecResponse{}, fmt.Errorf("programme profile %q is active but traffic capture is unavailable (recording proxy CA or token missing); refusing to run the command unrecorded", prof.Name)
+		}
+		req.Capture.Strict = true
 	}
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
 	if err == nil {

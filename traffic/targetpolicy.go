@@ -1,6 +1,7 @@
 package traffic
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Autumn-27/artex/program"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
 )
 
@@ -41,6 +43,9 @@ const (
 type targetHeader struct{ name, value string }
 
 type targetPolicy struct {
+	// prog, when set, is the programme profile this policy was built from: it
+	// decides the target hosts and the paths, and supplies the User-Agent rule.
+	prog    *program.Profile
 	hosts   string
 	matcher *hostMatcher // nil = every host
 	headers []targetHeader
@@ -52,6 +57,9 @@ type targetPolicy struct {
 func (p *targetPolicy) applies(host string) bool {
 	if p == nil {
 		return false
+	}
+	if p.prog != nil {
+		return p.prog.InScopeHost(host)
 	}
 	if p.matcher == nil {
 		return true
@@ -94,6 +102,44 @@ func (t *Traffic) SetTargetPolicy(hosts string, headers []string, rps float64) e
 		p.limiter = newPaceLimiter(rps)
 	}
 	t.target.Store(p)
+	return nil
+}
+
+// SetProgramProfile installs a programme profile as the target policy: its
+// in-scope hosts are the target hosts, its headers, User-Agent rule and rate
+// apply to them, and its path rules are checked on every request.
+func (t *Traffic) SetProgramProfile(prof *program.Profile) {
+	p := &targetPolicy{prog: prof, hosts: "programme " + prof.Name, rps: prof.Rate.PerSecond()}
+	for _, h := range prof.Headers {
+		p.headers = append(p.headers, targetHeader{name: h.Name, value: h.Value})
+	}
+	if p.rps > 0 {
+		p.limiter = newPaceLimiter(p.rps)
+	}
+	t.target.Store(p)
+}
+
+// applyProgramProfile installs the stack's programme profile, if any. It and
+// the ARTEX_TARGET_* variables are two ways to say the same thing: both set
+// is refused rather than one silently winning.
+func (t *Traffic) applyProgramProfile() error {
+	prof, err := program.Active()
+	if err != nil {
+		return err
+	}
+	if prof == nil {
+		return nil
+	}
+	if t.target.Load() != nil {
+		return fmt.Errorf("both ARTEX_TARGET_* and a programme profile (%s) are set; use the profile only", program.EnvProfile)
+	}
+	t.SetProgramProfile(prof)
+	names := make([]string, 0, len(prof.Headers))
+	for _, h := range prof.Headers {
+		names = append(names, h.Name)
+	}
+	slog.Info("[traffic] programme profile active", "name", prof.Name, "file", prof.Path, "headers", names,
+		"user_agent", prof.UserAgent != "", "user_agent_suffix", prof.UserAgentSuffix != "", "max_rps", prof.Rate.PerSecond())
 	return nil
 }
 
@@ -144,6 +190,21 @@ func (s *sink) applyTargetPolicy(f *mproxy.Flow) bool {
 	if f.Request.Header == nil {
 		f.Request.Header = http.Header{}
 	}
+	if p := s.t.target.Load(); p != nil && p.prog != nil {
+		if ok, reason := p.prog.PathAllowed(host, f.Request.URL.Path); !ok {
+			body, _ := json.Marshal(map[string]string{
+				"error":  "ARTEX programme policy refused this request before it was sent; the target never saw it. Do not retry or work around it: it is out of the programme's scope.",
+				"reason": reason,
+			})
+			f.Response = &mproxy.Response{
+				StatusCode: http.StatusForbidden,
+				Header:     http.Header{"Content-Type": {"application/json"}, "X-Artex-Policy": {"programme-scope"}},
+				Body:       body,
+			}
+			slog.Warn("[traffic] programme policy refused an out-of-scope path", "host", host, "path", f.Request.URL.Path, "reason", reason)
+			return false
+		}
+	}
 	if s.t.enforceTargetPolicy(f.Request.Header, host) {
 		return true
 	}
@@ -165,6 +226,11 @@ func (t *Traffic) enforceTargetPolicy(header http.Header, host string) bool {
 	}
 	for _, h := range p.headers {
 		header.Set(h.name, h.value)
+	}
+	if p.prog != nil {
+		if ua := p.prog.UserAgentFor(header.Get("User-Agent")); ua != "" {
+			header.Set("User-Agent", ua)
+		}
 	}
 	if p.limiter == nil {
 		return true

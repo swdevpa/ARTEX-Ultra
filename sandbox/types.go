@@ -164,7 +164,16 @@ type ExecCapture struct {
 	// presents it in its capture marker; the recording proxy opens the
 	// capture chain for no other client.
 	Token string `json:"token"`
+	// Strict says a programme profile is active: the task's egress proxy then
+	// serves no SOCKS5 and opens its direct leg on the capture network only,
+	// so every request it lets out has passed the recording proxy and its
+	// programme rules. A runner without a capture upstream refuses the exec.
+	Strict bool `json:"strict,omitempty"`
 }
+
+// EnvProgramStrict is set on a task egress proxy in strict mode
+// (ExecCapture.Strict).
+const EnvProgramStrict = "ARTEX_PROGRAM_STRICT"
 
 // ExecResponse is the response body for POST /v1/tasks/{id}/exec.
 type ExecResponse struct {

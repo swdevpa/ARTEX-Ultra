@@ -27,6 +27,7 @@ import (
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/jepa"
+	"github.com/Autumn-27/artex/program"
 	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/artex/traffic/rewrite"
@@ -633,6 +634,22 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
 	// proxy (via m.ProxyAddr, which honors the traffic-capture toggle).
 	m.trafficOn = pg.GetBool(settingTrafficCapture, false)
+	// A programme profile's HTTP rules live in the recording proxy: with one,
+	// capture is on and stays on (SetTrafficEnabled refuses to turn it off).
+	if prof, err := program.Active(); err != nil {
+		return nil, fmt.Errorf("programme profile: %w", err)
+	} else if prof != nil {
+		if m.traffic == nil {
+			return nil, fmt.Errorf("programme profile %q needs the traffic recording proxy, which did not start (check -proxy and the [traffic] log)", prof.Name)
+		}
+		if !m.trafficOn {
+			if err := pg.SetBool(settingTrafficCapture, true); err != nil {
+				return nil, fmt.Errorf("programme profile: turn traffic capture on: %w", err)
+			}
+			m.trafficOn = true
+			log.Printf("[program] traffic capture turned on for programme profile %q", prof.Name)
+		}
+	}
 	// LLM recording switch (off by default). The recorder reads this flag on every call.
 	m.llmRecOn = pg.GetBool(settingLLMRecord, false)
 	// Load persisted web-search config (default: off, ddgs).
@@ -682,6 +699,11 @@ func (m *Manager) TrafficEnabled() bool {
 // SetTrafficEnabled persists and applies the traffic-capture toggle. Callers must
 // rebuild the agents (applyLLM) afterwards so the new proxy/tools/prompt take hold.
 func (m *Manager) SetTrafficEnabled(on bool) error {
+	if !on {
+		if prof := program.MustActive(); prof != nil {
+			return fmt.Errorf("traffic capture cannot be turned off while programme profile %q is active: its scope, header and rate rules are enforced in the recording proxy", prof.Name)
+		}
+	}
 	// The browser MCP's proxy depends on both the capture flag and the global
 	// proxy: one sync at a time, so a stale one never lands last.
 	m.globalProxyMu.Lock()
