@@ -1203,8 +1203,10 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		// there is no new decision for the plan to make. Drain the triggers so
 		// they do not accumulate and let the heartbeat supervise; the next edge
 		// after a goal opens or closes, or once the frontier drains and all
-		// workers are idle, plans for real.
-		if src == "edge" && t.PlanQuietMode && e.quietSkipEdge(t) && t.drainTriggersIfNoOOB() {
+		// workers are idle, plans for real. A queued operator change or OOB
+		// callback always plans: a goal added during the previous round is
+		// already in the stored fingerprint, so only its trigger shows it is new.
+		if src == "edge" && t.PlanQuietMode && e.quietSkipEdge(t) && t.drainTriggersIfQuietable() {
 			log.Printf("[planner] task %s quiet: work in flight, goals unchanged, edge round skipped", t.ID)
 			return
 		}

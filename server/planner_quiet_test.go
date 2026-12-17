@@ -126,3 +126,45 @@ func TestPlannerQuietModeToggleMidRun(t *testing.T) {
 		t.Fatal("toggle back on failed")
 	}
 }
+
+// A goal added while a planning round runs lands in that round's stored
+// fingerprint, so quietSkipEdge alone would drop the follow-up edge and its
+// goal trigger. Operator triggers must survive the quiet drain; routine worker
+// done/finding triggers may still be folded away.
+func TestQuietDrainKeepsOperatorTriggers(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		notify func(*Task)
+		kind   string
+	}{
+		{"goal added", func(t *Task) { t.NotifyGoal([]string{"new direction"}) }, "goal"},
+		{"goal deleted", func(t *Task) { t.NotifyGoalDeleted("old") }, "goal_deleted"},
+		{"goal edited", func(t *Task) { t.NotifyGoalEdited("a", "b") }, "goal_edited"},
+		{"goal waived", func(t *Task) { t.NotifyGoalWaived("g", "done by hand") }, "goal_waived"},
+		{"hint", func(t *Task) { t.NotifyHint("human", []string{"try X"}) }, "hint"},
+		{"intent cancelled", func(t *Task) { t.NotifyCancelled(7, "s", "r") }, "cancelled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := &Task{ID: "902", notify: make(chan struct{}, 1)}
+			task.NotifyDone(5)
+			tc.notify(task)
+			if task.drainTriggersIfQuietable() {
+				t.Fatalf("%s trigger must block the quiet drain", tc.kind)
+			}
+			got := task.drainTriggers()
+			if len(got) != 2 || got[1].Kind != tc.kind {
+				t.Fatalf("triggers must be preserved intact, got %+v", got)
+			}
+		})
+	}
+
+	task := &Task{ID: "903", notify: make(chan struct{}, 1)}
+	task.NotifyDone(1)
+	task.NotifyFinding(2, "x")
+	if !task.drainTriggersIfQuietable() {
+		t.Fatal("done/finding triggers alone may be drained in quiet mode")
+	}
+	if got := task.drainTriggers(); len(got) != 0 {
+		t.Fatalf("expected empty triggers after drain, got %+v", got)
+	}
+}

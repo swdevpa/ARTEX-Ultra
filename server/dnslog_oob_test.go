@@ -527,8 +527,8 @@ func TestDNSLogDrainTriggersIfNoOOBPreservesConcurrentOOB(t *testing.T) {
 
 	// Ordinary triggers are drained when no OOB callback is queued.
 	task.NotifyDone(10)
-	if !task.drainTriggersIfNoOOB() {
-		t.Fatal("expected drainTriggersIfNoOOB()=true when only done trigger is pending")
+	if !task.drainTriggersIfQuietable() {
+		t.Fatal("expected drainTriggersIfQuietable()=true when only done trigger is pending")
 	}
 	if got := task.drainTriggers(); len(got) != 0 {
 		t.Fatalf("expected empty triggers after drain, got %+v", got)
@@ -537,8 +537,8 @@ func TestDNSLogDrainTriggersIfNoOOBPreservesConcurrentOOB(t *testing.T) {
 	// Presence of an oob_callback prevents draining and preserves all triggers.
 	task.NotifyDone(11)
 	task.NotifyOOB(12, "OOB DNSLog callback (dns, 1 hit)")
-	if task.drainTriggersIfNoOOB() {
-		t.Fatal("expected drainTriggersIfNoOOB()=false when oob_callback is pending")
+	if task.drainTriggersIfQuietable() {
+		t.Fatal("expected drainTriggersIfQuietable()=false when oob_callback is pending")
 	}
 	got := task.drainTriggers()
 	if len(got) != 2 || got[1].Kind != "oob_callback" || got[1].IntentID != 12 {
@@ -546,7 +546,7 @@ func TestDNSLogDrainTriggersIfNoOOBPreservesConcurrentOOB(t *testing.T) {
 	}
 
 	// Concurrent race check: an oob_callback arriving concurrently with
-	// drainTriggersIfNoOOB must never be lost regardless of interleaving.
+	// drainTriggersIfQuietable must never be lost regardless of interleaving.
 	for i := range 200 {
 		task.NotifyDone(int64(i + 1))
 		start := make(chan struct{})
@@ -560,7 +560,7 @@ func TestDNSLogDrainTriggersIfNoOOBPreservesConcurrentOOB(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_ = task.drainTriggersIfNoOOB()
+			_ = task.drainTriggersIfQuietable()
 		}()
 		close(start)
 		wg.Wait()

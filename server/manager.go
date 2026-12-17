@@ -2473,14 +2473,30 @@ func (t *Task) hasPendingOOB() bool {
 	return false
 }
 
-// drainTriggersIfNoOOB atomically clears pending triggers and returns true
-// unless an asynchronous oob_callback trigger is queued, in which case all
-// pending triggers are preserved and it returns false.
-func (t *Task) drainTriggersIfNoOOB() bool {
+// quietKeepsTrigger reports whether a queued trigger kind must survive a
+// quiet-mode edge skip. Worker done/finding events are routine and may be
+// folded into the next real round; an OOB callback and every operator change
+// (goals added, deleted, edited or waived, hints, intent cancellations) are a
+// new planning input and must reach the planner. A goal added while a round is
+// running is already part of the post-round goal fingerprint, so its trigger
+// is the only signal left that the planner has not seen it yet.
+func quietKeepsTrigger(kind string) bool {
+	switch kind {
+	case "done", "finding":
+		return false
+	}
+	return true
+}
+
+// drainTriggersIfQuietable atomically clears pending triggers and returns true
+// when every queued trigger may be dropped by quiet mode. If any trigger must
+// reach the planner (quietKeepsTrigger), all pending triggers are preserved
+// and it returns false, so the edge round plans for real.
+func (t *Task) drainTriggersIfQuietable() bool {
 	t.trigMu.Lock()
 	defer t.trigMu.Unlock()
 	for _, ev := range t.pendingTriggers {
-		if ev.Kind == "oob_callback" {
+		if quietKeepsTrigger(ev.Kind) {
 			return false
 		}
 	}
